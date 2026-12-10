@@ -6,6 +6,7 @@ import {
   type AndroidProjectInfo
 } from './android-project'
 import {
+  attachOrcaEmulator,
   launchDeviceMirror,
   listAndroidDevices,
   resolveSdk,
@@ -99,16 +100,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     sdkPath: string
     preferDeltaInstall: boolean
     injectDeviceAbi: boolean
+    autoAttachEmulator: boolean
   }> {
     try {
       const all = await orca.settings.get()
       return {
         sdkPath: typeof all.sdkPath === 'string' ? all.sdkPath : '',
         preferDeltaInstall: typeof all.preferDeltaInstall === 'boolean' ? all.preferDeltaInstall : true,
-        injectDeviceAbi: typeof all.injectDeviceAbi === 'boolean' ? all.injectDeviceAbi : true
+        injectDeviceAbi: typeof all.injectDeviceAbi === 'boolean' ? all.injectDeviceAbi : true,
+        autoAttachEmulator: typeof all.autoAttachEmulator === 'boolean' ? all.autoAttachEmulator : true
       }
     } catch {
-      return { sdkPath: '', preferDeltaInstall: true, injectDeviceAbi: true }
+      return {
+        sdkPath: '',
+        preferDeltaInstall: true,
+        injectDeviceAbi: true,
+        autoAttachEmulator: true
+      }
     }
   }
 
@@ -234,7 +242,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         device: dev,
         sdk: resolvedSdk,
         preferDeltaInstall: settings.preferDeltaInstall,
-        injectDeviceAbi: settings.injectDeviceAbi
+        injectDeviceAbi: settings.injectDeviceAbi,
+        autoAttachEmulator: settings.autoAttachEmulator
       })
       .then(async (snap) => {
         // Refresh device list after run (e.g. if an offline AVD was booted)
@@ -339,18 +348,30 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('runner.mirror', async () => {
-    const dev = devices.find((d) => d.id === selectedDeviceId && d.online)
-    if (!dev?.serial) {
-      return { ok: false, message: 'Select an online device first.' }
+    const dev = devices.find((d) => d.id === selectedDeviceId)
+    if (!dev) {
+      return { ok: false, message: 'Select a device or AVD first.' }
     }
-    const launched = launchDeviceMirror(resolvedSdk, dev.serial)
-    if (!launched) {
-      return {
-        ok: false,
-        message: 'Android CLI (`android`) not found. Install Android CLI or use Orca built-in Emulator.'
+    const target = dev.serial ?? dev.avdName
+    if (!target) {
+      return { ok: false, message: 'Selected device has no serial or AVD name.' }
+    }
+    const attached = await attachOrcaEmulator(target)
+    if (attached.ok) {
+      // Refresh device list in case an offline AVD just booted
+      devices = await listAndroidDevices(resolvedSdk)
+      if (!dev.online && dev.avdName) {
+        const booted = devices.find((d) => d.online && d.avdName === dev.avdName)
+        if (booted) selectedDeviceId = booted.id
       }
+      broadcastState()
+      return attached
     }
-    return { ok: true, message: `Opened Device Hub for ${dev.name}.` }
+    // Fallback to Android CLI Device Hub for online devices
+    if (dev.serial && launchDeviceMirror(resolvedSdk, dev.serial)) {
+      return { ok: true, message: `Opened Android Device Hub for ${dev.name}.` }
+    }
+    return attached
   })
 
   orca.panels.handle('runner.clearLogs', async () => {

@@ -345,12 +345,17 @@ export default function Panel() {
             />
           )}
 
-          {activeDevice?.online && data.sdk.androidCliPath && (
+          {activeDevice && (
             <IconButton
               icon="open-external"
-              label="Mirror Screen"
-              tooltip="Open Android Device Hub screen mirror"
+              label="Open in Orca Mobile Emulator"
+              tooltip={
+                activeDevice.online
+                  ? 'Show live screen in Orca Mobile Emulator pane'
+                  : 'Boot AVD inside Orca Mobile Emulator pane'
+              }
               variant="ghost"
+              disabled={busy}
               onPress={() => void mirrorDevice()}
             />
           )}

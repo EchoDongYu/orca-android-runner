@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { defaultSdkCandidates, exeName, execFileText, findAndroidCli, killProcessTree } from './platform'
+import { defaultSdkCandidates, exeName, execFileText, findAndroidCli, findOrcaCli, killProcessTree } from './platform'
 import { readLocalPropertiesSdkDir, type AndroidVariant } from './android-project'
 
 export interface ResolvedSdk {
@@ -178,26 +178,72 @@ export async function listAndroidDevices(sdk: ResolvedSdk): Promise<AndroidDevic
   return devices
 }
 
+export async function attachOrcaEmulator(
+  deviceTarget: string,
+  onLog?: (line: string) => void
+): Promise<{ ok: boolean; message: string }> {
+  const orcaCli = findOrcaCli()
+  onLog?.(`[Emulator] Attaching "${deviceTarget}" to Orca Mobile Emulator pane...`)
+  const res = await execFileText(
+    orcaCli,
+    ['emulator', 'attach', deviceTarget, '--worktree', 'active', '--json'],
+    { timeoutMs: 90_000 }
+  )
+  try {
+    const parsed = JSON.parse(res.stdout.trim()) as {
+      ok?: boolean
+      error?: { code?: string; message?: string }
+    }
+    if (parsed.ok) {
+      return { ok: true, message: `Attached ${deviceTarget} in Orca Mobile Emulator.` }
+    }
+    const errMsg = parsed.error?.message || parsed.error?.code || 'Failed to attach emulator.'
+    return { ok: false, message: errMsg }
+  } catch {
+    if (res.exitCode === 0) {
+      return { ok: true, message: `Attached ${deviceTarget} in Orca Mobile Emulator.` }
+    }
+    return {
+      ok: false,
+      message: (res.stderr || res.stdout || `orca emulator attach exited with code ${res.exitCode}`).trim()
+    }
+  }
+}
+
 export async function bootAvdAndWait(
   sdk: ResolvedSdk,
   avdName: string,
   onLog: (line: string) => void,
-  signal: AbortSignal
+  signal: AbortSignal,
+  preferOrcaAttach = true
 ): Promise<AndroidDevice> {
   if (!sdk.adbPath) {
     throw new Error('ADB not found in resolved Android SDK.')
   }
-  if (!sdk.emulatorPath) {
-    throw new Error('Android emulator executable not found in SDK.')
+
+  let bootedViaOrca = false
+  if (preferOrcaAttach) {
+    const attached = await attachOrcaEmulator(avdName, onLog)
+    if (attached.ok) {
+      bootedViaOrca = true
+      onLog(`[AVD] Attached "${avdName}" via Orca Mobile Emulator.`)
+    } else {
+      onLog(`[AVD] Orca Mobile Emulator attach skipped (${attached.message}), falling back to SDK emulator...`)
+    }
   }
 
-  onLog(`[AVD] Starting emulator "${avdName}"...`)
-  const child = spawn(sdk.emulatorPath, ['-avd', avdName, '-no-snapshot-save'], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true
-  })
-  child.unref()
+  if (!bootedViaOrca) {
+    if (!sdk.emulatorPath) {
+      throw new Error('Android emulator executable not found in SDK.')
+    }
+    onLog(`[AVD] Starting emulator "${avdName}"...`)
+    const child = spawn(sdk.emulatorPath, ['-avd', avdName, '-no-snapshot-save'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    })
+    child.unref()
+  }
 
   const deadline = Date.now() + 120_000
   while (Date.now() < deadline) {

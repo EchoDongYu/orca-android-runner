@@ -59,6 +59,39 @@ export function findAndroidCli(): string | null {
   return null
 }
 
+export function findOrcaCli(): string {
+  const fromEnv = process.env.ORCA_CLI_COMMAND?.trim()
+  if (fromEnv && fs.existsSync(fromEnv)) return fromEnv
+
+  const home = os.homedir()
+  const candidates = isWindows
+    ? [
+        path.join(
+          process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'),
+          'Programs',
+          'orca',
+          'resources',
+          'bin',
+          'orca.exe'
+        )
+      ]
+    : ['/Applications/Orca.app/Contents/Resources/bin/orca', '/usr/local/bin/orca']
+
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c
+  }
+
+  const pathEnv = process.env.PATH || ''
+  const sep = isWindows ? ';' : ':'
+  const bin = exeName('orca')
+  for (const dir of pathEnv.split(sep)) {
+    if (!dir) continue
+    const full = path.join(dir, bin)
+    if (fs.existsSync(full)) return full
+  }
+  return 'orca'
+}
+
 export function execFileText(
   file: string,
   args: string[],

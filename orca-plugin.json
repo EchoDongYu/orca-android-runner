@@ -61,6 +61,13 @@
         "description": "Pass `-Pandroid.injected.build.api` and `-Pandroid.injected.build.abi` to Gradle (Android Studio fast-build optimization).",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "autoAttachEmulator",
+        "title": "Auto-attach to Orca Mobile Emulator",
+        "description": "Attach the target device or boot the AVD inside Orca's built-in Mobile Emulator pane when running.",
+        "type": "boolean",
+        "default": true
       }
     ]
   },

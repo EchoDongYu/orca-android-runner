@@ -2,6 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import type { AndroidModule, AndroidVariant } from './android-project'
 import {
+  attachOrcaEmulator,
   bootAvdAndWait,
   installApk,
   launchApp,
@@ -43,6 +44,7 @@ export interface RunOptions {
   sdk: ResolvedSdk
   preferDeltaInstall: boolean
   injectDeviceAbi: boolean
+  autoAttachEmulator: boolean
 }
 
 const MAX_LOG_LINES = 160
@@ -160,8 +162,12 @@ export class AndroidRunnerEngine {
           opts.sdk,
           targetDevice.avdName,
           (line) => this.appendLog(line),
-          controller.signal
+          controller.signal,
+          opts.autoAttachEmulator
         )
+      } else if (opts.autoAttachEmulator && targetDevice.serial) {
+        // Attach online device into Orca's Mobile Emulator pane in parallel while building
+        void attachOrcaEmulator(targetDevice.serial, (line) => this.appendLog(line))
       }
 
       if (!targetDevice.serial) {
