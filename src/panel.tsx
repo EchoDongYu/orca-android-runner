@@ -13,12 +13,12 @@ import {
   ListItem,
   on,
   plugin,
-  Progress,
   read,
   Row,
   Select,
   set,
   Skeleton,
+  Spinner,
   Stack,
   Tab,
   Tabs,
@@ -392,33 +392,44 @@ export default function Panel() {
           )}
         </Box>
 
-        {/* Live Step Progress or Compact Metadata */}
+        {/* Single-line Live Status or Compact Metadata */}
         {busy ? (
-          <Stack gap="xs">
-            <Progress label={data.run.message} labelHidden value={phase.progress} />
-            <Row justify="between" align="center">
+          <Box direction="row" gap="xs" align="center">
+            <Spinner label={data.run.message} labelHidden />
+            <Box grow>
               <Text size="xs" muted truncate>
-                {phase.step ? `Step ${phase.step} of 4 · ` : ''}
+                {phase.step ? `Step ${phase.step}/4 · ` : ''}
                 {data.run.message}
               </Text>
-            </Row>
-          </Stack>
-        ) : (
-          <Row justify="between" align="center" gap="xs">
-            <Text size="xs" muted truncate>
-              {data.branch ? `⎇ ${data.branch}` : ''}
-              {activeVariant ? ` · ${activeVariant.applicationId}` : ''}
-            </Text>
-            {durationText && (
-              <Text size="xs" muted>
-                {data.run.message === 'Project cleaned'
-                  ? `Cleaned · ${durationText}`
-                  : data.run.message.startsWith('Assembled ')
-                    ? `${data.run.message} · ${durationText}`
-                    : `${durationText}${data.run.installMethod ? ` · ${data.run.installMethod}` : ''}`}
-              </Text>
+            </Box>
+            {phase.progress !== undefined && (
+              <Box shrink={false}>
+                <Text size="xs" muted>
+                  {phase.progress}%
+                </Text>
+              </Box>
             )}
-          </Row>
+          </Box>
+        ) : (
+          <Box direction="row" gap="xs" align="center">
+            <Box grow>
+              <Text size="xs" muted truncate>
+                {data.branch ? `⎇ ${data.branch}` : ''}
+                {activeVariant ? ` · ${activeVariant.applicationId}` : ''}
+              </Text>
+            </Box>
+            {durationText && (
+              <Box shrink={false}>
+                <Text size="xs" muted>
+                  {data.run.message === 'Project cleaned'
+                    ? `Cleaned · ${durationText}`
+                    : data.run.message.startsWith('Assembled ')
+                      ? `${data.run.message} · ${durationText}`
+                      : `${durationText}${data.run.installMethod ? ` · ${data.run.installMethod}` : ''}`}
+                </Text>
+              </Box>
+            )}
+          </Box>
         )}
 
         {/* Card Footer: Build Actions */}
