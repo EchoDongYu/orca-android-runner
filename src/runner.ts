@@ -161,13 +161,14 @@ export class AndroidRunnerEngine {
         targetDevice = await bootAvdAndWait(
           opts.sdk,
           targetDevice.avdName,
+          opts.projectDir,
           (line) => this.appendLog(line),
           controller.signal,
           opts.autoAttachEmulator
         )
       } else if (opts.autoAttachEmulator && targetDevice.serial) {
         // Attach online device into Orca's Mobile Emulator pane in parallel while building
-        void attachOrcaEmulator(targetDevice.serial, (line) => this.appendLog(line))
+        void attachOrcaEmulator(targetDevice.serial, opts.projectDir, (line) => this.appendLog(line))
       }
 
       if (!targetDevice.serial) {

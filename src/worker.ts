@@ -356,7 +356,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!target) {
       return { ok: false, message: 'Selected device has no serial or AVD name.' }
     }
-    const attached = await attachOrcaEmulator(target)
+    const attached = await attachOrcaEmulator(target, activeWorkspace.workspacePath)
     if (attached.ok) {
       // Refresh device list in case an offline AVD just booted
       devices = await listAndroidDevices(resolvedSdk)
@@ -367,8 +367,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       broadcastState()
       return attached
     }
-    // Fallback to Android CLI Device Hub for online devices
-    if (dev.serial && launchDeviceMirror(resolvedSdk, dev.serial)) {
+    // Only fall back to Android CLI Device Hub when Orca Mobile Emulator is disabled
+    if (attached.code === 'emulator_disabled' && dev.serial && launchDeviceMirror(resolvedSdk, dev.serial)) {
       return { ok: true, message: `Opened Android Device Hub for ${dev.name}.` }
     }
     return attached

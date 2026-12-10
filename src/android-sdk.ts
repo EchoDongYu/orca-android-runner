@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { defaultSdkCandidates, exeName, execFileText, findAndroidCli, findOrcaCli, killProcessTree } from './platform'
+import { defaultSdkCandidates, exeName, execFileText, findAndroidCli, findOrcaCli, isWindows, killProcessTree } from './platform'
 import { readLocalPropertiesSdkDir, type AndroidVariant } from './android-project'
 
 export interface ResolvedSdk {
@@ -180,14 +180,16 @@ export async function listAndroidDevices(sdk: ResolvedSdk): Promise<AndroidDevic
 
 export async function attachOrcaEmulator(
   deviceTarget: string,
+  workspacePath: string | null,
   onLog?: (line: string) => void
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; code?: string }> {
   const orcaCli = findOrcaCli()
-  onLog?.(`[Emulator] Attaching "${deviceTarget}" to Orca Mobile Emulator pane...`)
+  const worktreeSelector = workspacePath ? `path:${workspacePath}` : 'active'
+  onLog?.(`[Emulator] Attaching "${deviceTarget}" to Orca Mobile Emulator (${worktreeSelector})...`)
   const res = await execFileText(
     orcaCli,
-    ['emulator', 'attach', deviceTarget, '--worktree', 'active', '--json'],
-    { timeoutMs: 90_000 }
+    ['emulator', 'attach', deviceTarget, '--worktree', worktreeSelector, '--focus', '--json'],
+    { cwd: workspacePath ?? undefined, timeoutMs: 90_000 }
   )
   try {
     const parsed = JSON.parse(res.stdout.trim()) as {
@@ -198,7 +200,7 @@ export async function attachOrcaEmulator(
       return { ok: true, message: `Attached ${deviceTarget} in Orca Mobile Emulator.` }
     }
     const errMsg = parsed.error?.message || parsed.error?.code || 'Failed to attach emulator.'
-    return { ok: false, message: errMsg }
+    return { ok: false, message: errMsg, code: parsed.error?.code }
   } catch {
     if (res.exitCode === 0) {
       return { ok: true, message: `Attached ${deviceTarget} in Orca Mobile Emulator.` }
@@ -213,6 +215,7 @@ export async function attachOrcaEmulator(
 export async function bootAvdAndWait(
   sdk: ResolvedSdk,
   avdName: string,
+  workspacePath: string | null,
   onLog: (line: string) => void,
   signal: AbortSignal,
   preferOrcaAttach = true
@@ -223,7 +226,7 @@ export async function bootAvdAndWait(
 
   let bootedViaOrca = false
   if (preferOrcaAttach) {
-    const attached = await attachOrcaEmulator(avdName, onLog)
+    const attached = await attachOrcaEmulator(avdName, workspacePath, onLog)
     if (attached.ok) {
       bootedViaOrca = true
       onLog(`[AVD] Attached "${avdName}" via Orca Mobile Emulator.`)
@@ -237,8 +240,9 @@ export async function bootAvdAndWait(
       throw new Error('Android emulator executable not found in SDK.')
     }
     onLog(`[AVD] Starting emulator "${avdName}"...`)
+    // Avoid `detached: true` on Windows because libuv maps it to CREATE_NEW_CONSOLE, which flashes a console window.
     const child = spawn(sdk.emulatorPath, ['-avd', avdName, '-no-snapshot-save'], {
-      detached: true,
+      detached: !isWindows,
       stdio: 'ignore',
       windowsHide: true
     })
@@ -480,7 +484,7 @@ export function launchDeviceMirror(sdk: ResolvedSdk, serial: string): boolean {
     : ['device', 'hub', '--device', serial]
   const child = spawn(sdk.androidCliPath, args, {
     env,
-    detached: true,
+    detached: !isWindows,
     stdio: 'ignore',
     windowsHide: true
   })
