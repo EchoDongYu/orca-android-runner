@@ -19,6 +19,8 @@ export type RunPhase =
   | 'building'
   | 'installing'
   | 'launching'
+  | 'assembling'
+  | 'cleaning'
   | 'running'
   | 'failed'
   | 'cancelled'
@@ -45,6 +47,18 @@ export interface RunOptions {
   preferDeltaInstall: boolean
   injectDeviceAbi: boolean
   autoAttachEmulator: boolean
+}
+
+export interface AssembleOptions {
+  projectDir: string
+  module: AndroidModule
+  variant: AndroidVariant
+  sdk: ResolvedSdk
+}
+
+export interface CleanOptions {
+  projectDir: string
+  sdk: ResolvedSdk
 }
 
 const MAX_LOG_LINES = 160
@@ -82,7 +96,9 @@ export class AndroidRunnerEngine {
       this.snapshot.phase === 'booting' ||
       this.snapshot.phase === 'building' ||
       this.snapshot.phase === 'installing' ||
-      this.snapshot.phase === 'launching'
+      this.snapshot.phase === 'launching' ||
+      this.snapshot.phase === 'assembling' ||
+      this.snapshot.phase === 'cleaning'
     )
   }
 
@@ -326,6 +342,155 @@ export class AndroidRunnerEngine {
       })
     }
     return this.getSnapshot()
+  }
+
+  async assemble(opts: AssembleOptions): Promise<RunStatusSnapshot> {
+    if (this.isBusy()) {
+      await this.stop(opts.sdk)
+    }
+
+    const controller = new AbortController()
+    this.abortController = controller
+    const startedAt = Date.now()
+
+    this.snapshot = {
+      phase: 'assembling',
+      message: `Assembling ${opts.variant.name}...`,
+      startedAt,
+      finishedAt: null,
+      durationMs: null,
+      installMethod: null,
+      activeDeviceSerial: this.snapshot.activeDeviceSerial,
+      activeAppId: opts.variant.applicationId,
+      errorSummary: null,
+      logs: []
+    }
+    this.emitNow()
+
+    try {
+      const gradleArgs = [opts.variant.assembleTask, '--console=plain']
+      this.appendLog(`[Assemble] ${gradleArgs.join(' ')}`)
+
+      const buildEnv: NodeJS.ProcessEnv = { ...process.env }
+      if (opts.sdk.sdkDir) {
+        buildEnv.ANDROID_HOME = opts.sdk.sdkDir
+        buildEnv.ANDROID_SDK_ROOT = opts.sdk.sdkDir
+      }
+
+      const exitCode = await this.runGradleProcess(opts.projectDir, gradleArgs, buildEnv, controller.signal)
+      if (controller.signal.aborted) {
+        return this.finishCancelled(startedAt)
+      }
+      if (exitCode !== 0) {
+        throw new Error(`Gradle assemble failed (exit code ${exitCode}).`)
+      }
+
+      const built = locateBuiltApk(opts.projectDir, opts.module.dirName, opts.variant)
+      if (built) {
+        this.appendLog(`[APK] ${path.basename(built.apkPath)} (${built.applicationId || opts.variant.applicationId})`)
+      }
+
+      const finishedAt = Date.now()
+      const durationMs = finishedAt - startedAt
+      this.appendLog(`[Done] Assembled ${opts.variant.name} in ${(durationMs / 1000).toFixed(1)}s.`)
+      this.setPhase('idle', `Assembled ${opts.variant.name}`, {
+        finishedAt,
+        durationMs,
+        installMethod: null
+      })
+      return this.getSnapshot()
+    } catch (err) {
+      if (controller.signal.aborted) {
+        return this.finishCancelled(startedAt)
+      }
+      const finishedAt = Date.now()
+      const msg = err instanceof Error ? err.message : String(err)
+      const errorSummary = this.extractErrorSummary(msg)
+      this.appendLog(`[Error] ${msg}`)
+      this.setPhase('failed', msg, {
+        finishedAt,
+        durationMs: finishedAt - startedAt,
+        errorSummary
+      })
+      return this.getSnapshot()
+    } finally {
+      this.activeChild = null
+      if (this.abortController === controller) {
+        this.abortController = null
+      }
+    }
+  }
+
+  async clean(opts: CleanOptions): Promise<RunStatusSnapshot> {
+    if (this.isBusy()) {
+      await this.stop(opts.sdk)
+    }
+
+    const controller = new AbortController()
+    this.abortController = controller
+    const startedAt = Date.now()
+
+    this.snapshot = {
+      phase: 'cleaning',
+      message: 'Cleaning build outputs...',
+      startedAt,
+      finishedAt: null,
+      durationMs: null,
+      installMethod: null,
+      activeDeviceSerial: this.snapshot.activeDeviceSerial,
+      activeAppId: this.snapshot.activeAppId,
+      errorSummary: null,
+      logs: []
+    }
+    this.emitNow()
+
+    try {
+      const gradleArgs = ['clean', '--console=plain']
+      this.appendLog(`[Clean] ${gradleArgs.join(' ')}`)
+
+      const buildEnv: NodeJS.ProcessEnv = { ...process.env }
+      if (opts.sdk.sdkDir) {
+        buildEnv.ANDROID_HOME = opts.sdk.sdkDir
+        buildEnv.ANDROID_SDK_ROOT = opts.sdk.sdkDir
+      }
+
+      const exitCode = await this.runGradleProcess(opts.projectDir, gradleArgs, buildEnv, controller.signal)
+      if (controller.signal.aborted) {
+        return this.finishCancelled(startedAt)
+      }
+      if (exitCode !== 0) {
+        throw new Error(`Gradle clean failed (exit code ${exitCode}).`)
+      }
+
+      const finishedAt = Date.now()
+      const durationMs = finishedAt - startedAt
+      this.appendLog(`[Done] Project cleaned in ${(durationMs / 1000).toFixed(1)}s.`)
+      this.setPhase('idle', 'Project cleaned', {
+        finishedAt,
+        durationMs,
+        installMethod: null
+      })
+      return this.getSnapshot()
+    } catch (err) {
+      if (controller.signal.aborted) {
+        return this.finishCancelled(startedAt)
+      }
+      const finishedAt = Date.now()
+      const msg = err instanceof Error ? err.message : String(err)
+      const errorSummary = this.extractErrorSummary(msg)
+      this.appendLog(`[Error] ${msg}`)
+      this.setPhase('failed', msg, {
+        finishedAt,
+        durationMs: finishedAt - startedAt,
+        errorSummary
+      })
+      return this.getSnapshot()
+    } finally {
+      this.activeChild = null
+      if (this.abortController === controller) {
+        this.abortController = null
+      }
+    }
   }
 
   private finishCancelled(startedAt: number): RunStatusSnapshot {

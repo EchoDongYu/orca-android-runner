@@ -46,13 +46,22 @@ const PHASE_META: Record<
   building: { label: 'Building', tone: 'accent', step: 2, progress: 50 },
   installing: { label: 'Installing', tone: 'accent', step: 3, progress: 80 },
   launching: { label: 'Launching', tone: 'accent', step: 4, progress: 95 },
+  assembling: { label: 'Assembling', tone: 'accent' },
+  cleaning: { label: 'Cleaning', tone: 'accent' },
   running: { label: 'Running', tone: 'success' },
   failed: { label: 'Failed', tone: 'danger' },
   cancelled: { label: 'Stopped', tone: 'warning' }
 }
 
 function isBusyPhase(phase: RunPhase): boolean {
-  return phase === 'booting' || phase === 'building' || phase === 'installing' || phase === 'launching'
+  return (
+    phase === 'booting' ||
+    phase === 'building' ||
+    phase === 'installing' ||
+    phase === 'launching' ||
+    phase === 'assembling' ||
+    phase === 'cleaning'
+  )
 }
 
 function formatLogs(lines: string[]): string {
@@ -113,10 +122,20 @@ async function stopApp(): Promise<void> {
   }
 }
 
-async function restartApp(): Promise<void> {
+async function assembleProject(): Promise<void> {
   set(noticeAtom, null)
   try {
-    const next = await plugin.request('runner.restart')
+    const next = await plugin.request('runner.assemble')
+    set(stateAtom, next)
+  } catch (err) {
+    set(noticeAtom, err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function cleanProject(): Promise<void> {
+  set(noticeAtom, null)
+  try {
+    const next = await plugin.request('runner.clean')
     set(stateAtom, next)
   } catch (err) {
     set(noticeAtom, err instanceof Error ? err.message : String(err))
@@ -251,7 +270,11 @@ export default function Panel() {
   const activeDevice = data.devices.find((d) => d.id === data.selectedDeviceId) ?? null
   const phase = PHASE_META[data.run.phase]
   const busy = isBusyPhase(data.run.phase)
-  const live = busy || data.run.phase === 'running'
+  const assembling = data.run.phase === 'assembling'
+  const cleaning = data.run.phase === 'cleaning'
+  const running = data.run.phase === 'running'
+  const runBusy = busy && !cleaning && !assembling
+  const live = busy || running
 
   const physicalDevices = data.devices.filter((d) => !d.isEmulator)
   const emulators = data.devices.filter((d) => d.isEmulator)
@@ -311,15 +334,15 @@ export default function Panel() {
             </Stack>
           </Box>
 
-          {live ? (
+          {running || runBusy ? (
             <IconButton
               icon="refresh"
-              label="Restart App"
-              tooltip="Restart app without rebuilding"
+              label="Rerun"
+              tooltip={runBusy ? 'Building & running...' : 'Rerun (Rebuild & Install)'}
               variant="solid"
               tone="accent"
-              disabled={busy || !activeDevice?.online}
-              onPress={() => void restartApp()}
+              disabled={busy || !activeVariant || !activeDevice || !data.sdk.adbPath}
+              onPress={() => void runApp()}
             />
           ) : (
             <Button
@@ -338,8 +361,16 @@ export default function Panel() {
             <IconButton
               icon="stop"
               label="Stop"
-              tooltip={busy ? 'Cancel build' : 'Force-stop app'}
-              variant="outline"
+              tooltip={
+                cleaning
+                  ? 'Cancel clean'
+                  : assembling
+                    ? 'Cancel assemble'
+                    : runBusy
+                      ? 'Cancel build'
+                      : 'Force-stop app'
+              }
+              variant="solid"
               tone="danger"
               onPress={() => void stopApp()}
             />
@@ -364,7 +395,7 @@ export default function Panel() {
         {/* Live Step Progress or Compact Metadata */}
         {busy ? (
           <Stack gap="xs">
-            <Progress label={data.run.message} labelHidden value={phase.progress ?? 50} />
+            <Progress label={data.run.message} labelHidden value={phase.progress} />
             <Row justify="between" align="center">
               <Text size="xs" muted truncate>
                 {phase.step ? `Step ${phase.step} of 4 · ` : ''}
@@ -380,12 +411,49 @@ export default function Panel() {
             </Text>
             {durationText && (
               <Text size="xs" muted>
-                {durationText}
-                {data.run.installMethod ? ` · ${data.run.installMethod}` : ''}
+                {data.run.message === 'Project cleaned'
+                  ? `Cleaned · ${durationText}`
+                  : data.run.message.startsWith('Assembled ')
+                    ? `${data.run.message} · ${durationText}`
+                    : `${durationText}${data.run.installMethod ? ` · ${data.run.installMethod}` : ''}`}
               </Text>
             )}
           </Row>
         )}
+
+        {/* Card Footer: Build Actions */}
+        <Row gap="xs" align="center" wrap>
+          <Button
+            size="sm"
+            variant="outline"
+            icon="hammer"
+            tooltip={
+              !data.hasGradleWrapper
+                ? 'Gradle wrapper (gradlew) not found in this workspace'
+                : activeVariant
+                  ? `Run ${activeVariant.assembleTask} to compile & build APK`
+                  : 'Select a build variant first'
+            }
+            disabled={busy || !data.hasGradleWrapper || !activeVariant}
+            onPress={() => void assembleProject()}
+          >
+            Assemble Project
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            icon="delete"
+            tooltip={
+              data.hasGradleWrapper
+                ? 'Run Gradle clean to remove build outputs'
+                : 'Gradle wrapper (gradlew) not found in this workspace'
+            }
+            disabled={busy || !data.hasGradleWrapper}
+            onPress={() => void cleanProject()}
+          >
+            Clean Project
+          </Button>
+        </Row>
       </Box>
 
       {/* Inline Callouts for SDK / local.properties / Notices */}
@@ -415,7 +483,17 @@ export default function Panel() {
       )}
 
       {data.run.phase === 'failed' && data.run.errorSummary && (
-        <Callout tone="danger" title="Build Failed" icon="error">
+        <Callout
+          tone="danger"
+          title={
+            data.run.message.toLowerCase().includes('clean')
+              ? 'Clean Failed'
+              : data.run.message.toLowerCase().includes('assemble')
+                ? 'Assemble Failed'
+                : 'Build Failed'
+          }
+          icon="error"
+        >
           <CodeView code={data.run.errorSummary} label="Build error" wrap maxHeight="sm" />
         </Callout>
       )}

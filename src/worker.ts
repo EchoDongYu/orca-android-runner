@@ -291,6 +291,90 @@ export default function activate(orca: OrcaWorkerApi): void {
     return buildPayload()
   }
 
+  async function triggerAssemble(): Promise<RunnerStatePayload> {
+    if (!initialized) {
+      await syncWorkspaceAndDevices({ refreshProject: true, refreshDevices: false })
+    }
+    if (!projectInfo || !projectInfo.isAndroidProject || !activeWorkspace.workspacePath) {
+      throw new Error('Current workspace is not an Android project.')
+    }
+    if (!projectInfo.hasGradleWrapper) {
+      throw new Error('Gradle wrapper (gradlew) not found in this workspace.')
+    }
+    const mod = projectInfo.modules.find((m) => m.gradlePath === selectedModule) ?? projectInfo.modules[0]
+    const variant = mod?.variants.find((v) => v.name === selectedVariant) ?? mod?.variants[0]
+    if (!mod || !variant) {
+      throw new Error('No build variant selected.')
+    }
+
+    const settings = await readPluginSettings()
+    resolvedSdk = resolveSdk(activeWorkspace.workspacePath, settings.sdkPath)
+
+    const projectDir = activeWorkspace.workspacePath
+    void engine
+      .assemble({
+        projectDir,
+        module: mod,
+        variant,
+        sdk: resolvedSdk
+      })
+      .then((snap) => {
+        broadcastState()
+        if (snap.phase === 'idle') {
+          void orca.host.call('notifications.show', {
+            title: 'Android Runner',
+            body: `Assembled ${variant.name}`
+          })
+        } else if (snap.phase === 'failed') {
+          void orca.host.call('notifications.show', {
+            title: 'Android Runner Assemble Failed',
+            body: snap.message
+          })
+        }
+      })
+
+    return buildPayload()
+  }
+
+  async function triggerClean(): Promise<RunnerStatePayload> {
+    if (!initialized) {
+      await syncWorkspaceAndDevices({ refreshProject: true, refreshDevices: false })
+    }
+    if (!projectInfo || !projectInfo.isAndroidProject || !activeWorkspace.workspacePath) {
+      throw new Error('Current workspace is not an Android project.')
+    }
+    if (!projectInfo.hasGradleWrapper) {
+      throw new Error('Gradle wrapper (gradlew) not found in this workspace.')
+    }
+
+    const settings = await readPluginSettings()
+    resolvedSdk = resolveSdk(activeWorkspace.workspacePath, settings.sdkPath)
+
+    const projectDir = activeWorkspace.workspacePath
+    const projectName = activeWorkspace.workspaceName || 'project'
+    void engine
+      .clean({
+        projectDir,
+        sdk: resolvedSdk
+      })
+      .then((snap) => {
+        broadcastState()
+        if (snap.phase === 'idle') {
+          void orca.host.call('notifications.show', {
+            title: 'Android Runner',
+            body: `Cleaned ${projectName}`
+          })
+        } else if (snap.phase === 'failed') {
+          void orca.host.call('notifications.show', {
+            title: 'Android Runner Clean Failed',
+            body: snap.message
+          })
+        }
+      })
+
+    return buildPayload()
+  }
+
   // Panel RPC handlers
   orca.panels.handle('runner.getState', async (input) => {
     const state = await syncWorkspaceAndDevices({
@@ -333,6 +417,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('runner.run', async () => triggerRun())
   orca.panels.handle('runner.stop', async () => triggerStop())
   orca.panels.handle('runner.restart', async () => triggerRestart())
+  orca.panels.handle('runner.assemble', async () => triggerAssemble())
+  orca.panels.handle('runner.clean', async () => triggerClean())
 
   orca.panels.handle('runner.fixLocalProperties', async () => {
     if (!activeWorkspace.workspacePath) {

@@ -43,6 +43,14 @@ declare module 'orca' {
     'runner.restart': {
       output: RunnerStatePayload
     }
+    /** Assemble current module & variant (`gradlew assemble<Variant>`) without installing. */
+    'runner.assemble': {
+      output: RunnerStatePayload
+    }
+    /** Clean Gradle build outputs (`gradlew clean`) asynchronously; progress arrives via `runner.state`. */
+    'runner.clean': {
+      output: RunnerStatePayload
+    }
     /** Write sdk.dir into current workspace's local.properties. */
     'runner.fixLocalProperties': {
       output: RunnerStatePayload

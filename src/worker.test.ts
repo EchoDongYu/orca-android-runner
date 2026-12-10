@@ -8,7 +8,11 @@ import * as main from './worker'
 function createSampleAndroidRepo(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-android-runner-test-'))
   fs.writeFileSync(path.join(dir, 'settings.gradle.kts'), 'include(":app")\n', 'utf8')
-  fs.writeFileSync(path.join(dir, 'gradlew.bat'), '@echo off\n', 'utf8')
+  fs.writeFileSync(path.join(dir, 'gradlew.bat'), '@echo off\necho BUILD SUCCESSFUL in 1s\nexit /b 0\n', 'utf8')
+  fs.writeFileSync(path.join(dir, 'gradlew'), '#!/bin/sh\necho "BUILD SUCCESSFUL in 1s"\nexit 0\n', {
+    encoding: 'utf8',
+    mode: 0o755
+  })
   fs.mkdirSync(path.join(dir, 'app', 'src', 'main'), { recursive: true })
   fs.writeFileSync(
     path.join(dir, 'app', 'build.gradle.kts'),
@@ -119,6 +123,74 @@ test('worker discovers focused Android workspace and persists variant selection'
 
     const updated = await worker.request('runner.select', { variant: 'googleRelease' })
     assert.equal(updated.selectedVariant, 'googleRelease')
+    assert.deepEqual(worker.refusals, [])
+    await worker.deactivate()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('worker cleans project via Gradle wrapper and reports completion', async () => {
+  const dir = createSampleAndroidRepo()
+  try {
+    const host = mockHost({
+      results: {
+        'workspace.readContext': {
+          workspaceId: 'ws-1',
+          branch: 'main',
+          displayName: 'DemoApp',
+          terminals: []
+        },
+        'workspace.list': {
+          workspaces: [
+            {
+              id: 'ws-1',
+              kind: 'worktree',
+              name: 'DemoApp',
+              path: dir,
+              branch: 'main',
+              hostId: 'local'
+            }
+          ],
+          truncated: false
+        },
+        'notifications.show': { delivered: true }
+      }
+    })
+
+    const worker = await mountWorker(main, { host })
+    await worker.request('runner.getState', { refreshProject: true, refreshDevices: false })
+
+    const started = await worker.request('runner.clean')
+    assert.equal(started.run.phase, 'cleaning')
+
+    // Wait for async gradle clean mock script to finish
+    let latest = started
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 50))
+      latest = await worker.request('runner.getState', { refreshProject: false, refreshDevices: false })
+      if (latest.run.phase !== 'cleaning') break
+    }
+
+    assert.equal(latest.run.phase, 'idle')
+    assert.equal(latest.run.message, 'Project cleaned')
+    assert.ok(latest.run.logs.some((l) => l.includes('[Clean] clean --console=plain')))
+    assert.ok(latest.run.logs.some((l) => l.includes('BUILD SUCCESSFUL')))
+
+    const assembling = await worker.request('runner.assemble')
+    assert.equal(assembling.run.phase, 'assembling')
+
+    let assembled = assembling
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 50))
+      assembled = await worker.request('runner.getState', { refreshProject: false, refreshDevices: false })
+      if (assembled.run.phase !== 'assembling') break
+    }
+
+    assert.equal(assembled.run.phase, 'idle')
+    assert.equal(assembled.run.message, 'Assembled alphaDebug')
+    assert.ok(assembled.run.logs.some((l) => l.includes('[Assemble] :app:assembleAlphaDebug --console=plain')))
+    assert.ok(assembled.run.logs.some((l) => l.includes('BUILD SUCCESSFUL')))
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {
