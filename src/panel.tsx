@@ -1,0 +1,530 @@
+import {
+  atom,
+  Badge,
+  Box,
+  Button,
+  Callout,
+  CodeView,
+  Collapsible,
+  EmptyState,
+  Heading,
+  IconButton,
+  List,
+  ListItem,
+  on,
+  plugin,
+  Progress,
+  read,
+  Row,
+  Select,
+  set,
+  Skeleton,
+  Stack,
+  Tab,
+  Tabs,
+  Text,
+  update,
+  type PanelContext
+} from 'orca'
+import type { AndroidDevice } from './android-sdk'
+import type { RunnerStatePayload } from './protocol'
+import type { RunPhase } from './runner'
+
+const stateAtom = atom<RunnerStatePayload | null>(null)
+const loadingAtom = atom<boolean>(true)
+const noticeAtom = atom<string | null>(null)
+const pickerOpenAtom = atom('pickerOpen', false, { persist: 'plugin' })
+const deviceTabAtom = atom('deviceTab', 'devices', { persist: 'plugin' })
+const logsOpenAtom = atom('logsOpen', false, { persist: 'plugin' })
+
+const PHASE_META: Record<
+  RunPhase,
+  { label: string; tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'; step?: number; progress?: number }
+> = {
+  idle: { label: 'Ready', tone: 'neutral' },
+  booting: { label: 'Booting', tone: 'accent', step: 1, progress: 20 },
+  building: { label: 'Building', tone: 'accent', step: 2, progress: 50 },
+  installing: { label: 'Installing', tone: 'accent', step: 3, progress: 80 },
+  launching: { label: 'Launching', tone: 'accent', step: 4, progress: 95 },
+  running: { label: 'Running', tone: 'success' },
+  failed: { label: 'Failed', tone: 'danger' },
+  cancelled: { label: 'Stopped', tone: 'warning' }
+}
+
+function isBusyPhase(phase: RunPhase): boolean {
+  return phase === 'booting' || phase === 'building' || phase === 'installing' || phase === 'launching'
+}
+
+function formatLogs(lines: string[]): string {
+  const tail = lines.slice(-100)
+  let joined = tail.join('\n')
+  if (joined.length > 10000) {
+    joined = joined.slice(joined.length - 10000)
+  }
+  return joined
+}
+
+async function refresh(opts: { refreshProject?: boolean; refreshDevices?: boolean } = {}): Promise<void> {
+  set(loadingAtom, true)
+  set(noticeAtom, null)
+  try {
+    const next = await plugin.request('runner.getState', opts)
+    set(stateAtom, next)
+    // Auto-select tab matching current selected device if present
+    const active = next.devices.find((d) => d.id === next.selectedDeviceId)
+    if (active) {
+      set(deviceTabAtom, active.isEmulator ? 'emulators' : 'devices')
+    }
+  } catch (err) {
+    set(noticeAtom, err instanceof Error ? err.message : String(err))
+  } finally {
+    set(loadingAtom, false)
+  }
+}
+
+async function selectChange(patch: { module?: string; variant?: string; deviceId?: string }): Promise<void> {
+  set(noticeAtom, null)
+  try {
+    const next = await plugin.request('runner.select', patch)
+    set(stateAtom, next)
+  } catch (err) {
+    set(noticeAtom, err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function runApp(): Promise<void> {
+  set(noticeAtom, null)
+  set(pickerOpenAtom, false)
+  try {
+    const next = await plugin.request('runner.run')
+    set(stateAtom, next)
+  } catch (err) {
+    set(noticeAtom, err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function stopApp(): Promise<void> {
+  set(noticeAtom, null)
+  try {
+    const next = await plugin.request('runner.stop')
+    set(stateAtom, next)
+  } catch (err) {
+    set(noticeAtom, err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function restartApp(): Promise<void> {
+  set(noticeAtom, null)
+  try {
+    const next = await plugin.request('runner.restart')
+    set(stateAtom, next)
+  } catch (err) {
+    set(noticeAtom, err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function fixLocalProperties(): Promise<void> {
+  set(noticeAtom, null)
+  try {
+    const next = await plugin.request('runner.fixLocalProperties')
+    set(stateAtom, next)
+  } catch (err) {
+    set(noticeAtom, err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function mirrorDevice(): Promise<void> {
+  set(noticeAtom, null)
+  try {
+    const res = await plugin.request('runner.mirror')
+    if (!res.ok) set(noticeAtom, res.message)
+  } catch (err) {
+    set(noticeAtom, err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function clearLogs(): Promise<void> {
+  try {
+    const next = await plugin.request('runner.clearLogs')
+    set(stateAtom, next)
+  } catch {
+    // ignore
+  }
+}
+
+export function setup(ctx: PanelContext): void {
+  ctx.subscriptions.push(
+    plugin.on('runner.state', (payload) => {
+      set(stateAtom, payload)
+      set(loadingAtom, false)
+      if (payload.run.phase === 'failed') {
+        set(logsOpenAtom, true)
+      }
+    })
+  )
+  ctx.subscriptions.push(
+    on('workspace.changed', () => {
+      void refresh({ refreshProject: true, refreshDevices: false })
+    })
+  )
+  void refresh({ refreshProject: true, refreshDevices: true })
+}
+
+function DeviceList({
+  label,
+  items,
+  selectedId,
+  disabled
+}: {
+  label: string
+  items: AndroidDevice[]
+  selectedId: string | null
+  disabled: boolean
+}) {
+  return (
+    <List label={label}>
+      {items.map((d) => (
+        <ListItem
+          key={d.id}
+          title={d.name}
+          description={d.detail}
+          icon={d.isEmulator ? 'blocks' : 'activity'}
+          current={d.id === selectedId}
+          disabled={disabled}
+          onPress={() => {
+            void selectChange({ deviceId: d.id }).then(() => set(pickerOpenAtom, false))
+          }}
+        />
+      ))}
+    </List>
+  )
+}
+
+export default function Panel() {
+  const data = read(stateAtom)
+  const loading = read(loadingAtom)
+  const notice = read(noticeAtom)
+  const pickerOpen = read(pickerOpenAtom)
+  const deviceTab = read(deviceTabAtom)
+  const logsOpen = read(logsOpenAtom)
+
+  if (!data && loading) {
+    return <Skeleton lines={5} label="Loading Android Runner" />
+  }
+
+  if (!data || !data.workspacePath) {
+    return (
+      <EmptyState
+        icon="folder"
+        title="No Workspace Focused"
+        description="Open an Android project workspace in Orca to build and run."
+      />
+    )
+  }
+
+  if (!data.isAndroidProject) {
+    return (
+      <Stack gap="md">
+        <Row justify="between" align="center">
+          <Heading level={2}>{data.workspaceName || 'Workspace'}</Heading>
+          <IconButton
+            icon="refresh"
+            label="Rescan workspace"
+            tooltip="Rescan Android project"
+            variant="ghost"
+            size="sm"
+            onPress={() => void refresh({ refreshProject: true, refreshDevices: true })}
+          />
+        </Row>
+        <EmptyState
+          icon="blocks"
+          title="Not an Android Project"
+          description="No Android application module (com.android.application) was detected in this workspace."
+        />
+      </Stack>
+    )
+  }
+
+  const activeModule = data.modules.find((m) => m.gradlePath === data.selectedModule) ?? data.modules[0]
+  const activeVariant =
+    activeModule?.variants.find((v) => v.name === data.selectedVariant) ?? activeModule?.variants[0] ?? null
+  const activeDevice = data.devices.find((d) => d.id === data.selectedDeviceId) ?? null
+  const phase = PHASE_META[data.run.phase]
+  const busy = isBusyPhase(data.run.phase)
+  const live = busy || data.run.phase === 'running'
+
+  const physicalDevices = data.devices.filter((d) => !d.isEmulator)
+  const emulators = data.devices.filter((d) => d.isEmulator)
+  const onlinePhysical = physicalDevices.filter((d) => d.online).length
+  const onlineEmulators = emulators.filter((d) => d.online).length
+
+  const chipState = !activeDevice
+    ? ''
+    : activeDevice.online
+      ? activeDevice.apiLevel
+        ? `API ${activeDevice.apiLevel}`
+        : 'online'
+      : 'AVD'
+  const chipLabel = activeDevice
+    ? `${activeDevice.name}${chipState ? ` · ${chipState}` : ''} ${pickerOpen ? '▴' : '▾'}`
+    : `Select device ${pickerOpen ? '▴' : '▾'}`
+
+  const durationText =
+    data.run.durationMs !== null ? `${(data.run.durationMs / 1000).toFixed(1)}s` : null
+
+  const moduleOptions = data.modules.map((m) => ({ value: m.gradlePath, label: m.gradlePath }))
+  const variantOptions = (activeModule?.variants ?? []).map((v) => ({
+    value: v.name,
+    label: v.name
+  }))
+
+  return (
+    <Stack gap="md">
+      {/* Compact Hero Launch Bar (mobile-launchpad aesthetic) */}
+      <Box
+        border={live || data.run.phase === 'failed' ? phase.tone : true}
+        radius="lg"
+        padding="md"
+        background="card"
+        gap="sm"
+      >
+        <Row justify="between" align="center" gap="sm">
+          <Row gap="xs" align="center">
+            <Heading level={1}>{data.workspaceName || 'Android App'}</Heading>
+            {activeVariant && <Badge tone="neutral">{activeVariant.name}</Badge>}
+          </Row>
+          <Badge tone={phase.tone}>{phase.label}</Badge>
+        </Row>
+
+        {/* Device Chip + Primary Actions */}
+        <Box direction="row" gap="xs" align="center">
+          <Box grow>
+            <Stack align="stretch">
+              <Button
+                icon={activeDevice?.isEmulator ? 'blocks' : 'activity'}
+                variant="outline"
+                tooltip={activeDevice ? `${activeDevice.name} · ${activeDevice.detail}` : 'Choose target device'}
+                onPress={() => update(pickerOpenAtom, (v) => !v)}
+              >
+                {chipLabel}
+              </Button>
+            </Stack>
+          </Box>
+
+          {live ? (
+            <IconButton
+              icon="refresh"
+              label="Restart App"
+              tooltip="Restart app without rebuilding"
+              variant="solid"
+              tone="accent"
+              disabled={busy || !activeDevice?.online}
+              onPress={() => void restartApp()}
+            />
+          ) : (
+            <Button
+              icon="play"
+              variant="solid"
+              tone="accent"
+              disabled={busy || !activeVariant || !activeDevice || !data.sdk.adbPath}
+              tooltip="Build & Run"
+              onPress={() => void runApp()}
+            >
+              Run
+            </Button>
+          )}
+
+          {live && (
+            <IconButton
+              icon="stop"
+              label="Stop"
+              tooltip={busy ? 'Cancel build' : 'Force-stop app'}
+              variant="outline"
+              tone="danger"
+              onPress={() => void stopApp()}
+            />
+          )}
+
+          {activeDevice?.online && data.sdk.androidCliPath && (
+            <IconButton
+              icon="open-external"
+              label="Mirror Screen"
+              tooltip="Open Android Device Hub screen mirror"
+              variant="ghost"
+              onPress={() => void mirrorDevice()}
+            />
+          )}
+        </Box>
+
+        {/* Live Step Progress or Compact Metadata */}
+        {busy ? (
+          <Stack gap="xs">
+            <Progress label={data.run.message} labelHidden value={phase.progress ?? 50} />
+            <Row justify="between" align="center">
+              <Text size="xs" muted truncate>
+                {phase.step ? `Step ${phase.step} of 4 · ` : ''}
+                {data.run.message}
+              </Text>
+            </Row>
+          </Stack>
+        ) : (
+          <Row justify="between" align="center" gap="xs">
+            <Text size="xs" muted truncate>
+              {data.branch ? `⎇ ${data.branch}` : ''}
+              {activeVariant ? ` · ${activeVariant.applicationId}` : ''}
+            </Text>
+            {durationText && (
+              <Text size="xs" muted>
+                {durationText}
+                {data.run.installMethod ? ` · ${data.run.installMethod}` : ''}
+              </Text>
+            )}
+          </Row>
+        )}
+      </Box>
+
+      {/* Inline Callouts for SDK / local.properties / Notices */}
+      {!data.sdk.adbPath && (
+        <Callout tone="danger" title="Android SDK Not Found" icon="error">
+          <Text size="xs">
+            Could not locate adb. Set Android SDK Path in Android Runner settings.
+          </Text>
+        </Callout>
+      )}
+
+      {data.sdk.sdkDir && !data.hasLocalProperties && (
+        <Callout tone="warning" title="Missing local.properties" icon="warning">
+          <Stack gap="xs">
+            <Text size="xs">This worktree has no sdk.dir configured for Gradle.</Text>
+            <Button size="sm" variant="outline" icon="wrench" onPress={() => void fixLocalProperties()}>
+              Write sdk.dir ({data.sdk.sdkDir})
+            </Button>
+          </Stack>
+        </Callout>
+      )}
+
+      {notice && (
+        <Callout tone="danger" title="Error" icon="error">
+          <Text size="xs">{notice}</Text>
+        </Callout>
+      )}
+
+      {data.run.phase === 'failed' && data.run.errorSummary && (
+        <Callout tone="danger" title="Build Failed" icon="error">
+          <CodeView code={data.run.errorSummary} label="Build error" wrap maxHeight="sm" />
+        </Callout>
+      )}
+
+      {/* Flat Variant & Module Picker (no Card wrapper) */}
+      <Stack gap="sm">
+        {data.modules.length > 1 && (
+          <Select
+            label="Module"
+            value={data.selectedModule ?? ''}
+            options={moduleOptions}
+            disabled={busy}
+            onChange={(val) => void selectChange({ module: val })}
+          />
+        )}
+
+        <Row gap="xs" align="end">
+          <Box grow>
+            <Stack align="stretch">
+              <Select
+                label="Build Variant"
+                value={data.selectedVariant ?? ''}
+                options={variantOptions}
+                placeholder="No variants found"
+                disabled={busy || variantOptions.length === 0}
+                onChange={(val) => void selectChange({ variant: val })}
+              />
+            </Stack>
+          </Box>
+          <IconButton
+            icon="refresh"
+            label="Refresh project and devices"
+            tooltip="Refresh variants & devices"
+            variant="ghost"
+            disabled={loading}
+            onPress={() => void refresh({ refreshProject: true, refreshDevices: true })}
+          />
+        </Row>
+      </Stack>
+
+      {/* Collapsible Device Picker (toggled by Hero Device Chip) */}
+      {(pickerOpen || !activeDevice) && (
+        <Stack gap="xs">
+          <Row justify="between" align="center">
+            <Heading level={3}>Target Device</Heading>
+            <IconButton
+              icon="refresh"
+              label="Refresh devices"
+              tooltip="Refresh connected devices & AVDs"
+              variant="ghost"
+              size="xs"
+              disabled={loading}
+              onPress={() => void refresh({ refreshProject: false, refreshDevices: true })}
+            />
+          </Row>
+          <Tabs
+            label="Device Type"
+            value={deviceTab}
+            onChange={(val) => set(deviceTabAtom, val)}
+          >
+            <Tab value="devices" label={`Devices · ${onlinePhysical}/${physicalDevices.length}`}>
+              {physicalDevices.length > 0 ? (
+                <DeviceList
+                  label="Physical Devices"
+                  items={physicalDevices}
+                  selectedId={data.selectedDeviceId}
+                  disabled={busy}
+                />
+              ) : (
+                <EmptyState
+                  icon="activity"
+                  title="No physical devices"
+                  description="Connect an Android phone via USB (USB debugging on) or Wireless debugging."
+                />
+              )}
+            </Tab>
+            <Tab value="emulators" label={`Emulators · ${onlineEmulators}/${emulators.length}`}>
+              {emulators.length > 0 ? (
+                <DeviceList
+                  label="Emulators"
+                  items={emulators}
+                  selectedId={data.selectedDeviceId}
+                  disabled={busy}
+                />
+              ) : (
+                <EmptyState
+                  icon="blocks"
+                  title="No AVDs found"
+                  description="Create an Android Virtual Device in Android Studio or via `android emulator create`."
+                />
+              )}
+            </Tab>
+          </Tabs>
+        </Stack>
+      )}
+
+      {/* Collapsible Build Output */}
+      {data.run.logs.length > 0 && (
+        <Collapsible
+          title="Build Output"
+          description={`${data.run.logs.length} lines`}
+          open={logsOpen}
+          onChange={(open) => set(logsOpenAtom, open)}
+        >
+          <Stack gap="xs">
+            <CodeView code={formatLogs(data.run.logs)} wrap maxHeight="md" />
+            <Row justify="end">
+              <Button size="xs" variant="ghost" icon="delete" onPress={() => void clearLogs()}>
+                Clear Output
+              </Button>
+            </Row>
+          </Stack>
+        </Collapsible>
+      )}
+    </Stack>
+  )
+}

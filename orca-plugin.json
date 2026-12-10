@@ -1,0 +1,81 @@
+{
+  "manifestVersion": 2,
+  "id": "android-runner",
+  "name": "Android Runner",
+  "version": "0.1.0",
+  "description": "Android Studio-style Build, Variant switcher, Device/AVD picker, and fast Delta Run inside Orca's right sidebar.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "android-runner",
+        "title": "Android Runner",
+        "icon": "play",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "android-runner.run",
+        "title": "Android Runner: Build & Run"
+      },
+      {
+        "id": "android-runner.stop",
+        "title": "Android Runner: Stop"
+      },
+      {
+        "id": "android-runner.restart",
+        "title": "Android Runner: Restart App"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "sdkPath",
+        "title": "Android SDK Path",
+        "description": "Optional override for the Android SDK root (auto-detected from local.properties, ANDROID_HOME, or default paths when empty).",
+        "type": "string",
+        "default": "",
+        "placeholder": "E:\\Android\\Sdk"
+      },
+      {
+        "key": "preferDeltaInstall",
+        "title": "Prefer Delta Install (Android CLI)",
+        "description": "Use `android install --use-delta-install` when Android CLI is available (same incremental deployer as Android Studio), falling back to `adb install -r -t`.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "injectDeviceAbi",
+        "title": "Inject Target Device ABI & API",
+        "description": "Pass `-Pandroid.injected.build.api` and `-Pandroid.injected.build.abi` to Gradle (Android Studio fast-build optimization).",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}
