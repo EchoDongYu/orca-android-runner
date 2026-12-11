@@ -98,6 +98,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function readPluginSettings(): Promise<{
     sdkPath: string
+    javaHome: string
     preferDeltaInstall: boolean
     injectDeviceAbi: boolean
     autoAttachEmulator: boolean
@@ -106,6 +107,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const all = await orca.settings.get()
       return {
         sdkPath: typeof all.sdkPath === 'string' ? all.sdkPath : '',
+        javaHome: typeof all.javaHome === 'string' ? all.javaHome : '',
         preferDeltaInstall: typeof all.preferDeltaInstall === 'boolean' ? all.preferDeltaInstall : true,
         injectDeviceAbi: typeof all.injectDeviceAbi === 'boolean' ? all.injectDeviceAbi : true,
         autoAttachEmulator: typeof all.autoAttachEmulator === 'boolean' ? all.autoAttachEmulator : true
@@ -113,6 +115,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     } catch {
       return {
         sdkPath: '',
+        javaHome: '',
         preferDeltaInstall: true,
         injectDeviceAbi: true,
         autoAttachEmulator: true
@@ -241,6 +244,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         variant,
         device: dev,
         sdk: resolvedSdk,
+        javaHome: settings.javaHome,
         preferDeltaInstall: settings.preferDeltaInstall,
         injectDeviceAbi: settings.injectDeviceAbi,
         autoAttachEmulator: settings.autoAttachEmulator
@@ -298,7 +302,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         projectDir,
         module: mod,
         variant,
-        sdk: resolvedSdk
+        sdk: resolvedSdk,
+        javaHome: settings.javaHome
       })
       .then((snap) => {
         broadcastState()
@@ -337,7 +342,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     void engine
       .clean({
         projectDir,
-        sdk: resolvedSdk
+        sdk: resolvedSdk,
+        javaHome: settings.javaHome
       })
       .then((snap) => {
         broadcastState()

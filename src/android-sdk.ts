@@ -326,7 +326,7 @@ function runProcessWithLogs(
   registerChild?: (child: ChildProcess | null) => void
 ): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { env, windowsHide: true })
+    const child = spawn(file, args, { env, detached: !isWindows, windowsHide: true })
     registerChild?.(child)
 
     const onAbort = () => {

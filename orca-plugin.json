@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "android-runner",
   "name": "Android Runner",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Android Studio-style Build, Assemble, Clean, Variant switcher, Device/AVD picker, and fast Delta Run inside Orca's right sidebar.",
   "author": {
     "name": "EchoDongYu",
@@ -60,6 +60,14 @@
         "key": "sdkPath",
         "title": "Android SDK Path",
         "description": "Optional override for the Android SDK root (auto-detected from local.properties, ANDROID_HOME, or default paths when empty).",
+        "type": "string",
+        "default": "",
+        "placeholder": "Auto-detected when empty"
+      },
+      {
+        "key": "javaHome",
+        "title": "Java Home (JDK / JBR Path)",
+        "description": "Optional override for JAVA_HOME used by Gradle (auto-detected from JAVA_HOME, Android Studio bundled JBR, /usr/libexec/java_home, or installed JDKs when empty).",
         "type": "string",
         "default": "",
         "placeholder": "Auto-detected when empty"

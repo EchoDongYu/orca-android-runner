@@ -43,6 +43,7 @@ Configure under **Settings → Plugins → Android Runner**:
 | Setting | Default | Description |
 | --- | --- | --- |
 | **Android SDK Path** | Auto-detect | Optional override for the Android SDK root (otherwise auto-detected from `local.properties`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or standard OS paths). |
+| **Java Home (JDK / JBR Path)** | Auto-detect | Optional override for `JAVA_HOME` used by Gradle (otherwise auto-detected from `JAVA_HOME`, Android Studio's bundled JBR, `/usr/libexec/java_home`, or installed JDKs). |
 | **Prefer Delta Install (Android CLI)** | `true` | Uses `android install --use-delta-install` when Google's `android` CLI is installed, falling back to `adb install -r -t`. |
 | **Inject Target Device ABI & API** | `true` | Passes `-Pandroid.injected.build.api` and `-Pandroid.injected.build.abi` to Gradle for faster incremental builds. |
 | **Auto-attach to Orca Mobile Emulator** | `true` | Automatically attaches the target device or boots the selected AVD inside Orca's Mobile Emulator pane on Run. |

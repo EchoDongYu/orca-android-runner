@@ -11,7 +11,7 @@ import {
   type AndroidDevice,
   type ResolvedSdk
 } from './android-sdk'
-import { killProcessTree, spawnGradle } from './platform'
+import { buildGradleEnv, killProcessTree, resolveJavaHome, spawnGradle } from './platform'
 
 export type RunPhase =
   | 'idle'
@@ -44,6 +44,7 @@ export interface RunOptions {
   variant: AndroidVariant
   device: AndroidDevice
   sdk: ResolvedSdk
+  javaHome?: string
   preferDeltaInstall: boolean
   injectDeviceAbi: boolean
   autoAttachEmulator: boolean
@@ -54,11 +55,13 @@ export interface AssembleOptions {
   module: AndroidModule
   variant: AndroidVariant
   sdk: ResolvedSdk
+  javaHome?: string
 }
 
 export interface CleanOptions {
   projectDir: string
   sdk: ResolvedSdk
+  javaHome?: string
 }
 
 const MAX_LOG_LINES = 160
@@ -208,11 +211,7 @@ export class AndroidRunnerEngine {
       this.setPhase('building', `Building ${opts.variant.name}...`)
       this.appendLog(`[Build] ${gradleArgs.join(' ')}`)
 
-      const buildEnv: NodeJS.ProcessEnv = { ...process.env }
-      if (opts.sdk.sdkDir) {
-        buildEnv.ANDROID_HOME = opts.sdk.sdkDir
-        buildEnv.ANDROID_SDK_ROOT = opts.sdk.sdkDir
-      }
+      const buildEnv = this.prepareGradleEnv(opts.sdk, opts.javaHome)
 
       const exitCode = await this.runGradleProcess(opts.projectDir, gradleArgs, buildEnv, controller.signal)
       if (controller.signal.aborted) {
@@ -336,11 +335,7 @@ export class AndroidRunnerEngine {
       const gradleArgs = [opts.variant.assembleTask, '--console=plain']
       this.appendLog(`[Assemble] ${gradleArgs.join(' ')}`)
 
-      const buildEnv: NodeJS.ProcessEnv = { ...process.env }
-      if (opts.sdk.sdkDir) {
-        buildEnv.ANDROID_HOME = opts.sdk.sdkDir
-        buildEnv.ANDROID_SDK_ROOT = opts.sdk.sdkDir
-      }
+      const buildEnv = this.prepareGradleEnv(opts.sdk, opts.javaHome)
 
       const exitCode = await this.runGradleProcess(opts.projectDir, gradleArgs, buildEnv, controller.signal)
       if (controller.signal.aborted) {
@@ -413,11 +408,7 @@ export class AndroidRunnerEngine {
       const gradleArgs = ['clean', '--console=plain']
       this.appendLog(`[Clean] ${gradleArgs.join(' ')}`)
 
-      const buildEnv: NodeJS.ProcessEnv = { ...process.env }
-      if (opts.sdk.sdkDir) {
-        buildEnv.ANDROID_HOME = opts.sdk.sdkDir
-        buildEnv.ANDROID_SDK_ROOT = opts.sdk.sdkDir
-      }
+      const buildEnv = this.prepareGradleEnv(opts.sdk, opts.javaHome)
 
       const exitCode = await this.runGradleProcess(opts.projectDir, gradleArgs, buildEnv, controller.signal)
       if (controller.signal.aborted) {
@@ -504,8 +495,19 @@ export class AndroidRunnerEngine {
     })
   }
 
+  private prepareGradleEnv(sdk: ResolvedSdk, settingJavaHome?: string): NodeJS.ProcessEnv {
+    const resolvedJava = resolveJavaHome(settingJavaHome)
+    if (resolvedJava.javaHome && resolvedJava.source !== 'env') {
+      this.appendLog(`[JDK] Using ${resolvedJava.javaHome} (${resolvedJava.source})`)
+    }
+    return buildGradleEnv(sdk.sdkDir, resolvedJava.javaHome)
+  }
+
   private extractErrorSummary(fallback: string): string {
     const lines = this.snapshot.logs
+    if (lines.some((l) => /Unable to locate a Java Runtime|JAVA_HOME is not set/i.test(l))) {
+      return 'Java Runtime (JDK) not found. Install Android Studio / JDK or set "Java Home (JDK / JBR Path)" in Android Runner settings.'
+    }
     const idx = lines.findIndex((l) => /^e:\s|^FAILURE:|\* What went wrong:|Compilation error/i.test(l))
     if (idx >= 0) {
       return lines.slice(idx, idx + 4).join('\n')
