@@ -5,7 +5,6 @@ import {
   Button,
   Callout,
   CodeView,
-  Collapsible,
   EmptyState,
   Heading,
   IconButton,
@@ -64,13 +63,8 @@ function isBusyPhase(phase: RunPhase): boolean {
   )
 }
 
-function formatLogs(lines: string[]): string {
-  const tail = lines.slice(-100)
-  let joined = tail.join('\n')
-  if (joined.length > 10000) {
-    joined = joined.slice(joined.length - 10000)
-  }
-  return joined
+function isErrorLogLine(line: string): boolean {
+  return /^e:\s|^FAILURE:|^\[Error\]|\* What went wrong:|Compilation error/i.test(line)
 }
 
 async function refresh(opts: { refreshProject?: boolean; refreshDevices?: boolean } = {}): Promise<void> {
@@ -156,6 +150,16 @@ async function mirrorDevice(): Promise<void> {
   set(noticeAtom, null)
   try {
     const res = await plugin.request('runner.mirror')
+    if (!res.ok) set(noticeAtom, res.message)
+  } catch (err) {
+    set(noticeAtom, err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function openLogcat(): Promise<void> {
+  set(noticeAtom, null)
+  try {
+    const res = await plugin.request('runner.openLogcat')
     if (!res.ok) set(noticeAtom, res.message)
   } catch (err) {
     set(noticeAtom, err instanceof Error ? err.message : String(err))
@@ -302,9 +306,10 @@ export default function Panel() {
   }))
 
   return (
-    <Stack gap="md">
+    <Box height="100%" gap="md">
       {/* Compact Hero Launch Bar (mobile-launchpad aesthetic) */}
       <Box
+        shrink={false}
         border={live || data.run.phase === 'failed' ? phase.tone : true}
         radius="lg"
         padding="md"
@@ -464,6 +469,15 @@ export default function Panel() {
           >
             Clean Project
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            icon="terminal"
+            tooltip="Open wide Android Logcat pane in workspace"
+            onPress={() => void openLogcat()}
+          >
+            Logcat
+          </Button>
         </Row>
       </Box>
 
@@ -510,7 +524,7 @@ export default function Panel() {
       )}
 
       {/* Flat Variant & Module Picker (no Card wrapper) */}
-      <Stack gap="sm">
+      <Box shrink={false} gap="sm">
         {data.modules.length > 1 && (
           <Select
             label="Module"
@@ -543,11 +557,11 @@ export default function Panel() {
             onPress={() => void refresh({ refreshProject: true, refreshDevices: true })}
           />
         </Row>
-      </Stack>
+      </Box>
 
       {/* Collapsible Device Picker (toggled by Hero Device Chip) */}
       {(pickerOpen || !activeDevice) && (
-        <Stack gap="xs">
+        <Box shrink={false} gap="xs">
           <Row justify="between" align="center">
             <Heading level={3}>Target Device</Heading>
             <IconButton
@@ -598,27 +612,45 @@ export default function Panel() {
               )}
             </Tab>
           </Tabs>
-        </Stack>
+        </Box>
       )}
 
-      {/* Collapsible Build Output */}
+      {/* Build Output: fills remaining panel height with internal vertical scroll */}
       {data.run.logs.length > 0 && (
-        <Collapsible
-          title="Build Output"
-          description={`${data.run.logs.length} lines`}
-          open={logsOpen}
-          onChange={(open) => set(logsOpenAtom, open)}
-        >
-          <Stack gap="xs">
-            <CodeView code={formatLogs(data.run.logs)} wrap maxHeight="md" />
-            <Row justify="end">
-              <Button size="xs" variant="ghost" icon="delete" onPress={() => void clearLogs()}>
-                Clear Output
+        <Box grow={logsOpen} shrink={logsOpen} minHeight={0} gap="xs">
+          <Box shrink={false}>
+            <Row justify="between" align="center" gap="xs">
+              <Button
+                size="xs"
+                variant="ghost"
+                icon={logsOpen ? 'collapse' : 'expand'}
+                onPress={() => update(logsOpenAtom, (v) => !v)}
+              >
+                {`Build Output · ${data.run.logs.length} lines`}
               </Button>
+              {logsOpen && (
+                <Button size="xs" variant="ghost" icon="delete" onPress={() => void clearLogs()}>
+                  Clear Output
+                </Button>
+              )}
             </Row>
-          </Stack>
-        </Collapsible>
+          </Box>
+          {logsOpen && (
+            <Box grow minHeight={0} scroll="y" border radius="md" background="muted" padding="sm">
+              <Stack gap="none">
+                {data.run.logs.slice(-160).map((line, idx) => {
+                  const err = isErrorLogLine(line)
+                  return (
+                    <Text key={idx} size="xs" muted={!err} tone={err ? 'danger' : 'neutral'}>
+                      {line}
+                    </Text>
+                  )
+                })}
+              </Stack>
+            </Box>
+          )}
+        </Box>
       )}
-    </Stack>
+    </Box>
   )
 }

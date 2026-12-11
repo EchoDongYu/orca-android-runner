@@ -13,6 +13,7 @@ An Android Studio-style right-sidebar plugin for [Orca](https://www.onorca.dev) 
 - **Per-Workspace Memory** — automatically follows `workspace.changed` across multiple Android repos/worktrees and remembers the last selected module, variant, and device for each workspace.
 - **Assemble Project & Clean Project** — compile APKs without a device (`gradlew :<module>:assemble<Variant>`) or wipe build outputs (`gradlew clean`) right from the top card, with live log streaming and instant cancellation via **Stop**.
 - **Worktree `local.properties` Helper** — detects missing `local.properties` in fresh Git worktrees and writes `sdk.dir` in one click.
+- **Wide-Pane Android Logcat** — opens in Orca's main workspace pane (splittable side-by-side or below your emulator & terminals), auto-tracks the active app's PID across restarts and crashes (`Mine` / `All`), supports level & `tag:`/`-tag:` live filtering, **View Options** (Timestamp, Log Level, Tag, Process Name, Package Name, Soft Wrap), **Copy Crash**, and `.logcat` export.
 - **Orca Mobile Emulator Integration** — attach connected physical devices or boot offline AVDs directly inside Orca's native Mobile Emulator pane.
 
 ## Installation
@@ -35,6 +36,7 @@ Available from Orca's Command Palette:
 - `Android Runner: Stop`
 - `Android Runner: Assemble Project`
 - `Android Runner: Clean Project`
+- `Android Runner: Open Logcat`
 
 ## Settings
 
@@ -51,6 +53,7 @@ Configure under **Settings → Plugins → Android Runner**:
 ## Permissions (`capabilities`)
 
 - `workspace:read` — read the active workspace path/branch and refresh when switching workspaces.
+- `workspace:write` — open the wide Android Logcat editor tab inside the active workspace.
 - `storage:own` — persist per-workspace module, variant, and device selections.
 - `settings:own` — read plugin settings configured in Orca Settings.
 - `notifications:show` — notify when a run, assemble, or clean succeeds or fails.

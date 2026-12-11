@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Android Logcat</title>
+    <link rel="stylesheet" href="./logcat.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="toolbar">
+        <div class="toolbar-group">
+          <span id="status-dot" class="status-dot state-idle" title="Idle"></span>
+          <select id="device-select" class="control select-device" aria-label="Target device" title="Target online device"></select>
+          <button id="btn-refresh" class="icon-btn" type="button" title="Refresh devices & reconnect" aria-label="Refresh devices">↻</button>
+        </div>
+
+        <div class="toolbar-group segmented" role="group" aria-label="Log scope">
+          <button id="scope-mine" class="seg-btn active" type="button" title="Show logs from active app package only">Mine</button>
+          <button id="scope-all" class="seg-btn" type="button" title="Show all device logs">All</button>
+        </div>
+
+        <div class="toolbar-group">
+          <select id="level-select" class="control select-level" aria-label="Minimum log level" title="Minimum log level">
+            <option value="V">Verbose</option>
+            <option value="D" selected>Debug</option>
+            <option value="I">Info</option>
+            <option value="W">Warn</option>
+            <option value="E">Error</option>
+          </select>
+        </div>
+
+        <div class="search-box">
+          <input
+            id="search-input"
+            class="control search-input"
+            type="search"
+            placeholder="Filter text, tag:MyTag, -tag:Noise..."
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Filter logs"
+          />
+          <button id="btn-clear-search" class="clear-search-btn hidden" type="button" title="Clear filter" aria-label="Clear filter">×</button>
+        </div>
+
+        <div class="toolbar-group actions">
+          <button id="btn-pause" class="tool-btn" type="button" title="Pause / resume log stream">Pause</button>
+          <button id="btn-follow" class="tool-btn active" type="button" title="Auto-scroll to bottom">↓ Follow</button>
+          <button id="btn-clear" class="tool-btn" type="button" title="Clear view (Shift+Click to also flush device buffer)">Clear</button>
+          <button id="btn-save" class="tool-btn" type="button" title="Save filtered logs to file">Save</button>
+          <div class="popover-anchor">
+            <button id="btn-modify-views" class="icon-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="View Options" title="View Options">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+            </button>
+            <div id="views-popover" class="views-popover hidden" role="dialog" aria-label="View Options">
+              <div class="popover-title">View Options</div>
+              <label class="popover-item">
+                <input id="opt-time" type="checkbox" checked />
+                <span>Timestamp</span>
+              </label>
+              <label class="popover-item">
+                <input id="opt-level" type="checkbox" checked />
+                <span>Log Level</span>
+              </label>
+              <label class="popover-item">
+                <input id="opt-tag" type="checkbox" checked />
+                <span>Tag</span>
+              </label>
+              <label class="popover-item">
+                <input id="opt-process" type="checkbox" checked />
+                <span>Process Name</span>
+              </label>
+              <label class="popover-item">
+                <input id="opt-package" type="checkbox" checked />
+                <span>Package Name</span>
+              </label>
+              <div class="popover-sep"></div>
+              <label class="popover-item">
+                <input id="opt-wrap" type="checkbox" checked />
+                <span>Soft Wrap</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main id="viewport" class="viewport" tabindex="0" aria-label="Logcat output">
+        <div id="empty-state" class="empty-state">
+          <div id="empty-title" class="empty-title">Connecting to Android Logcat...</div>
+          <div id="empty-desc" class="empty-desc">Waiting for an online device or emulator.</div>
+          <button id="btn-reconnect" class="tool-btn primary hidden" type="button">Reconnect</button>
+        </div>
+        <div id="log-list" class="log-list" role="log" aria-live="off"></div>
+      </main>
+
+      <footer class="statusbar">
+        <div class="status-left">
+          <span id="status-text" class="status-text">Idle</span>
+          <span id="app-badge" class="app-badge hidden"></span>
+        </div>
+        <div class="status-right">
+          <div id="crash-nav" class="crash-nav hidden">
+            <button id="crash-pill" class="crash-pill" type="button" title="Jump to selected crash">Crash 1/1</button>
+            <button id="btn-crash-prev" class="crash-step-btn" type="button" title="Previous crash" aria-label="Previous crash">↑</button>
+            <button id="btn-crash-next" class="crash-step-btn" type="button" title="Next crash" aria-label="Next crash">↓</button>
+            <button id="btn-copy-crash" class="crash-copy-btn" type="button" title="Copy selected crash stacktrace">Copy</button>
+          </div>
+          <span id="count-text" class="count-text">0 lines</span>
+        </div>
+      </footer>
+    </div>
+
+    <script type="module" src="./logcat-client.ts"></script>
+  </body>
+</html>

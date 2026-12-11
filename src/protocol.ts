@@ -1,6 +1,21 @@
 import type { AndroidModule } from './android-project'
 import type { AndroidDevice, ResolvedSdk } from './android-sdk'
+import type { LogcatBatchPayload, LogcatEntry, LogcatStatus } from './logcat-parser'
 import type { RunStatusSnapshot } from './runner'
+
+export interface LogcatDeviceOption {
+  serial: string
+  name: string
+  detail: string
+}
+
+export interface LogcatSnapshotPayload {
+  status: LogcatStatus
+  entries: LogcatEntry[]
+  devices: LogcatDeviceOption[]
+  workspaceName: string | null
+  variantName: string | null
+}
 
 export interface RunnerStatePayload {
   workspaceId: string | null
@@ -59,10 +74,46 @@ declare module 'orca' {
     'runner.clearLogs': {
       output: RunnerStatePayload
     }
+    /** Open wide Android Logcat editor tab in the active workspace. */
+    'runner.openLogcat': {
+      output: { ok: boolean; message: string }
+    }
+    /** Attach a Logcat viewer and start streaming from the active or specified online device. */
+    'logcat.attach': {
+      input?: { deviceSerial?: string; refreshDevices?: boolean }
+      output: LogcatSnapshotPayload
+    }
+    /** Keep the active Logcat stream alive while the tab stays open. */
+    'logcat.heartbeat': {
+      output: { ok: boolean }
+    }
+    /** Detach a Logcat viewer; stops adb logcat when no viewers remain. */
+    'logcat.detach': {
+      output: { ok: boolean }
+    }
+    /** Pause or resume Logcat ingestion. */
+    'logcat.setPaused': {
+      input: { paused: boolean }
+      output: LogcatStatus
+    }
+    /** Clear buffered Logcat entries and optionally flush the device's logcat ring buffer. */
+    'logcat.clear': {
+      input?: { clearDeviceBuffer?: boolean }
+      output: LogcatStatus
+    }
   }
 
   interface PluginPanelEvents {
     /** Pushed to all open panels whenever project, devices, selection, or run progress changes. */
     'runner.state': RunnerStatePayload
+    /** Batched live Logcat lines pushed to open Logcat views. */
+    'logcat.batch': LogcatBatchPayload
+    /** Status & online device list updates pushed to open Logcat views. */
+    'logcat.status': {
+      status: LogcatStatus
+      devices: LogcatDeviceOption[]
+      workspaceName: string | null
+      variantName: string | null
+    }
   }
 }

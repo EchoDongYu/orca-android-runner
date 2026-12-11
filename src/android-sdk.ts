@@ -271,27 +271,46 @@ export async function bootAvdAndWait(
   throw new Error(`Timed out waiting for AVD "${avdName}" to boot.`)
 }
 
-export function locateBuiltApk(
-  projectDir: string,
-  moduleDirName: string,
-  variant: AndroidVariant
-): BuiltApkInfo | null {
-  const apkDir = path.join(projectDir, moduleDirName, 'build', 'outputs', 'apk', ...variant.apkSubdir.split('/'))
+export interface LocateApkOptions {
+  /** True when Gradle was invoked with `-Pandroid.injected.invoked.from.ide=true` (AGP writes to `build/intermediates/apk/`). */
+  preferIdeIntermediate?: boolean
+  /** Optional target device ABI (e.g. `arm64-v8a`) to match ABI-split outputs in `output-metadata.json`. */
+  targetAbi?: string | null
+}
+
+function readApkFromDir(
+  apkDir: string,
+  targetAbi?: string | null
+): (BuiltApkInfo & { mtimeMs: number }) | null {
   const metadataPath = path.join(apkDir, 'output-metadata.json')
 
   if (fs.existsSync(metadataPath)) {
     try {
       const meta = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as {
         applicationId?: string
-        elements?: Array<{ outputFile?: string }>
+        elements?: Array<{
+          outputFile?: string
+          filters?: Array<{ filterType?: string; value?: string }>
+        }>
       }
-      const firstFile = meta.elements?.[0]?.outputFile
-      if (firstFile) {
-        const full = path.join(apkDir, firstFile)
+      const elements = meta.elements ?? []
+      let chosen = elements[0]
+      if (elements.length > 1 && targetAbi) {
+        chosen =
+          elements.find((el) =>
+            el.filters?.some((f) => f.filterType === 'ABI' && f.value === targetAbi)
+          ) ??
+          elements.find((el) => !el.filters || el.filters.length === 0) ??
+          elements[0]
+      }
+      const outputFile = chosen?.outputFile
+      if (outputFile) {
+        const full = path.join(apkDir, outputFile)
         if (fs.existsSync(full)) {
           return {
             apkPath: full,
-            applicationId: meta.applicationId ?? null
+            applicationId: meta.applicationId ?? null,
+            mtimeMs: fs.statSync(full).mtimeMs
           }
         }
       }
@@ -306,15 +325,52 @@ export function locateBuiltApk(
       .filter((f) => f.endsWith('.apk'))
       .map((f) => {
         const full = path.join(apkDir, f)
-        return { full, mtime: fs.statSync(full).mtimeMs }
+        return { full, mtimeMs: fs.statSync(full).mtimeMs }
       })
-      .sort((a, b) => b.mtime - a.mtime)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
     if (apks.length > 0) {
-      return { apkPath: apks[0].full, applicationId: null }
+      return { apkPath: apks[0].full, applicationId: null, mtimeMs: apks[0].mtimeMs }
     }
   }
 
   return null
+}
+
+export function locateBuiltApk(
+  projectDir: string,
+  moduleDirName: string,
+  variant: AndroidVariant,
+  options: LocateApkOptions = {}
+): BuiltApkInfo | null {
+  const subdirParts = variant.apkSubdir.split('/')
+  const intermediatesDir = path.join(projectDir, moduleDirName, 'build', 'intermediates', 'apk', ...subdirParts)
+  const outputsDir = path.join(projectDir, moduleDirName, 'build', 'outputs', 'apk', ...subdirParts)
+
+  // AGP 8+ writes IDE-injected builds (`-Pandroid.injected.invoked.from.ide=true`) to
+  // `build/intermediates/apk/<variant>` instead of `build/outputs/apk/<variant>`.
+  const orderedDirs = options.preferIdeIntermediate
+    ? [intermediatesDir, outputsDir]
+    : [outputsDir, intermediatesDir]
+
+  const candidates = orderedDirs
+    .map((dir, idx) => {
+      const hit = readApkFromDir(dir, options.targetAbi)
+      return hit ? { ...hit, priority: idx } : null
+    })
+    .filter((x): x is BuiltApkInfo & { mtimeMs: number; priority: number } => x !== null)
+
+  if (candidates.length === 0) return null
+
+  // Pick the most recently built APK (breaking ties by preferred directory order)
+  candidates.sort((a, b) => {
+    if (Math.abs(b.mtimeMs - a.mtimeMs) > 500) return b.mtimeMs - a.mtimeMs
+    return a.priority - b.priority
+  })
+
+  return {
+    apkPath: candidates[0].apkPath,
+    applicationId: candidates[0].applicationId
+  }
 }
 
 function runProcessWithLogs(

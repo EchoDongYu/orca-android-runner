@@ -79,6 +79,7 @@ test('renders Android Runner solid AS buttons and card footer assemble/clean act
   let stopCalls = 0
   let assembleCalls = 0
   let cleanCalls = 0
+  let logcatCalls = 0
   const host = mockHost({
     requests: {
       'runner.getState': () => mockState,
@@ -128,6 +129,10 @@ test('renders Android Runner solid AS buttons and card footer assemble/clean act
             logs: ['[Clean] clean --console=plain']
           }
         }
+      },
+      'runner.openLogcat': () => {
+        logcatCalls += 1
+        return { ok: true, message: 'Opened Android Logcat.' }
       }
     }
   })
@@ -136,8 +141,13 @@ test('renders Android Runner solid AS buttons and card footer assemble/clean act
   assert.equal(view.find({ text: 'DemoAndroidApp' })?.text, 'DemoAndroidApp')
   const assembleBtn = view.find({ text: 'Assemble Project' })
   const cleanBtn = view.find({ text: 'Clean Project' })
+  const logcatBtn = view.find({ text: 'Logcat' })
   assert.equal(assembleBtn?.props.icon, 'hammer')
   assert.equal(cleanBtn?.props.icon, 'delete')
+  assert.equal(logcatBtn?.props.icon, 'terminal')
+
+  await view.press({ text: 'Logcat' })
+  assert.equal(logcatCalls, 1)
 
   await view.press({ text: 'Run' })
   assert.equal(runCalls, 1)

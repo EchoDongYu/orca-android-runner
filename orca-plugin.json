@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "android-runner",
   "name": "Android Runner",
-  "version": "0.1.1",
-  "description": "Android Studio-style Build, Assemble, Clean, Variant switcher, Device/AVD picker, and fast Delta Run inside Orca's right sidebar.",
+  "version": "0.2.0",
+  "description": "Android Studio-style Build, Assemble, Clean, Variant switcher, Device/AVD picker, fast Delta Run, and wide-pane Logcat inside Orca.",
   "author": {
     "name": "EchoDongYu",
     "url": "https://github.com/EchoDongYu"
@@ -32,6 +32,25 @@
         "ui": "components"
       }
     ],
+    "customEditors": [
+      {
+        "id": "android-logcat",
+        "title": "Android Logcat",
+        "extensions": [
+          ".logcat"
+        ],
+        "entry": "src/logcat.html",
+        "priority": "default",
+        "frame": "isolated"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "android-logcat",
+        "title": "Android Logcat",
+        "extension": ".logcat"
+      }
+    ],
     "commands": [
       {
         "id": "android-runner.run",
@@ -48,6 +67,10 @@
       {
         "id": "android-runner.clean",
         "title": "Android Runner: Clean Project"
+      },
+      {
+        "id": "android-runner.logcat",
+        "title": "Android Runner: Open Logcat"
       }
     ],
     "events": [
@@ -98,6 +121,9 @@
   "capabilities": [
     {
       "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
     },
     {
       "kind": "storage:own"

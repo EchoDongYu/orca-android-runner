@@ -221,12 +221,15 @@ export class AndroidRunnerEngine {
         throw new Error(`Gradle build failed (exit code ${exitCode}).`)
       }
 
-      // Step 3: Locate APK via AGP output-metadata.json & Delta/ADB Install
+      // Step 3: Locate APK via AGP output-metadata.json (supports both intermediates/apk & outputs/apk)
       this.setPhase('installing', `Installing on ${targetDevice.name}...`)
-      const built = locateBuiltApk(opts.projectDir, opts.module.dirName, opts.variant)
+      const built = locateBuiltApk(opts.projectDir, opts.module.dirName, opts.variant, {
+        preferIdeIntermediate: opts.injectDeviceAbi,
+        targetAbi: targetDevice.abi
+      })
       if (!built) {
         throw new Error(
-          `Build succeeded, but no APK was found under ${opts.module.dirName}/build/outputs/apk/${opts.variant.apkSubdir}.`
+          `Build succeeded, but no APK was found under ${opts.module.dirName}/build/{intermediates,outputs}/apk/${opts.variant.apkSubdir}.`
         )
       }
       const finalAppId = built.applicationId || opts.variant.applicationId
@@ -345,7 +348,9 @@ export class AndroidRunnerEngine {
         throw new Error(`Gradle assemble failed (exit code ${exitCode}).`)
       }
 
-      const built = locateBuiltApk(opts.projectDir, opts.module.dirName, opts.variant)
+      const built = locateBuiltApk(opts.projectDir, opts.module.dirName, opts.variant, {
+        preferIdeIntermediate: false
+      })
       if (built) {
         this.appendLog(`[APK] ${path.basename(built.apkPath)} (${built.applicationId || opts.variant.applicationId})`)
       }

@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { inspectAndroidProject, readLocalPropertiesSdkDir, writeLocalPropertiesSdkDir } from './android-project'
+import { locateBuiltApk } from './android-sdk'
 import * as main from './worker'
 
 function createSampleAndroidRepo(): string {
@@ -123,6 +124,13 @@ test('worker discovers focused Android workspace and persists variant selection'
 
     const updated = await worker.request('runner.select', { variant: 'googleRelease' })
     assert.equal(updated.selectedVariant, 'googleRelease')
+
+    host.respond('editor.open', { opened: true })
+    const logcatOpen = await worker.request('runner.openLogcat')
+    assert.equal(logcatOpen.ok, true)
+    assert.equal(fs.existsSync(path.join(dir, '.gradle', 'android.logcat')), true)
+    assert.deepEqual(host.callsOf('editor.open'), [{ workspaceId: 'ws-1', path: '.gradle/android.logcat' }])
+
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {
@@ -199,6 +207,68 @@ test('worker cleans project via Gradle wrapper and reports completion', async ()
     await worker.command('android-runner.stop')
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('locateBuiltApk finds AGP IDE intermediate APKs, picks newest artifact, and matches ABI splits', () => {
+  const dir = createSampleAndroidRepo()
+  try {
+    const variant = {
+      name: 'alphaDebug',
+      assembleTask: ':app:assembleAlphaDebug',
+      apkSubdir: 'alpha/debug',
+      applicationId: 'com.example.demo.alpha',
+      buildType: 'debug',
+      flavors: ['alpha']
+    }
+
+    const interDir = path.join(dir, 'app', 'build', 'intermediates', 'apk', 'alpha', 'debug')
+    fs.mkdirSync(interDir, { recursive: true })
+    fs.writeFileSync(path.join(interDir, 'app-alpha-arm64-v8a-debug.apk'), 'new-arm64', 'utf8')
+    fs.writeFileSync(path.join(interDir, 'app-alpha-x86_64-debug.apk'), 'new-x86', 'utf8')
+    fs.writeFileSync(
+      path.join(interDir, 'output-metadata.json'),
+      JSON.stringify({
+        applicationId: 'com.example.demo.alpha',
+        elements: [
+          {
+            outputFile: 'app-alpha-x86_64-debug.apk',
+            filters: [{ filterType: 'ABI', value: 'x86_64' }]
+          },
+          {
+            outputFile: 'app-alpha-arm64-v8a-debug.apk',
+            filters: [{ filterType: 'ABI', value: 'arm64-v8a' }]
+          }
+        ]
+      }),
+      'utf8'
+    )
+
+    // Case 1: Only intermediates/apk exists (after Clean + IDE-injected build)
+    const found = locateBuiltApk(dir, 'app', variant, {
+      preferIdeIntermediate: true,
+      targetAbi: 'arm64-v8a'
+    })
+    assert.ok(found)
+    assert.equal(path.basename(found.apkPath), 'app-alpha-arm64-v8a-debug.apk')
+    assert.equal(found.applicationId, 'com.example.demo.alpha')
+
+    // Case 2: Older stale APK in outputs/apk should NOT beat newer intermediates/apk
+    const outDir = path.join(dir, 'app', 'build', 'outputs', 'apk', 'alpha', 'debug')
+    fs.mkdirSync(outDir, { recursive: true })
+    const staleApk = path.join(outDir, 'app-alpha-debug.apk')
+    fs.writeFileSync(staleApk, 'stale', 'utf8')
+    const past = new Date(Date.now() - 60_000)
+    fs.utimesSync(staleApk, past, past)
+
+    const newest = locateBuiltApk(dir, 'app', variant, {
+      preferIdeIntermediate: true,
+      targetAbi: 'arm64-v8a'
+    })
+    assert.ok(newest)
+    assert.ok(newest.apkPath.includes('intermediates'))
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

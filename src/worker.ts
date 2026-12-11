@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
@@ -13,7 +14,8 @@ import {
   type AndroidDevice,
   type ResolvedSdk
 } from './android-sdk'
-import type { RunnerStatePayload } from './protocol'
+import { LogcatManager, type LogcatStatus } from './logcat'
+import type { LogcatDeviceOption, LogcatSnapshotPayload, RunnerStatePayload } from './protocol'
 import { AndroidRunnerEngine } from './runner'
 
 interface SavedWorkspaceSelection {
@@ -23,6 +25,18 @@ interface SavedWorkspaceSelection {
 }
 
 const STORAGE_SELECTIONS_KEY = 'workspaceSelections'
+const LOGCAT_FILE_REL = '.gradle/android.logcat'
+const LOGCAT_VIEWER_TTL_MS = 20_000
+const LOGCAT_DETACH_GRACE_MS = 15_000
+
+let activeLogcatCleanup: (() => Promise<void>) | null = null
+
+export async function deactivate(): Promise<void> {
+  if (activeLogcatCleanup) {
+    await activeLogcatCleanup()
+    activeLogcatCleanup = null
+  }
+}
 
 interface ActiveWorkspace {
   workspaceId: string | null
@@ -53,6 +67,134 @@ export default function activate(orca: OrcaWorkerApi): void {
   const engine = new AndroidRunnerEngine(() => {
     broadcastState()
   })
+
+  const logcatViewers = new Map<string, number>()
+  let logcatGraceTimer: ReturnType<typeof setTimeout> | null = null
+
+  function cancelLogcatGraceStop(): void {
+    if (logcatGraceTimer) {
+      clearTimeout(logcatGraceTimer)
+      logcatGraceTimer = null
+    }
+  }
+
+  function scheduleLogcatGraceStop(): void {
+    if (logcatGraceTimer || !logcat.isActive()) return
+    logcatGraceTimer = setTimeout(() => {
+      logcatGraceTimer = null
+      if (logcatViewers.size === 0 && logcat.isActive()) {
+        void logcat.stop()
+      }
+    }, LOGCAT_DETACH_GRACE_MS)
+  }
+
+  function getActiveVariantMeta(): { variantName: string | null; appId: string | null } {
+    const mod = projectInfo?.modules.find((m) => m.gradlePath === selectedModule) ?? projectInfo?.modules[0]
+    const variant = mod?.variants.find((v) => v.name === selectedVariant) ?? mod?.variants[0]
+    return {
+      variantName: variant?.name ?? null,
+      appId: engine.getSnapshot().activeAppId || variant?.applicationId || null
+    }
+  }
+
+  function getOnlineLogcatDevices(): LogcatDeviceOption[] {
+    return devices
+      .filter((d): d is AndroidDevice & { serial: string } => d.online && Boolean(d.serial))
+      .map((d) => ({
+        serial: d.serial,
+        name: d.name,
+        detail: d.detail
+      }))
+  }
+
+  function broadcastLogcatStatus(status: LogcatStatus): void {
+    const { variantName } = getActiveVariantMeta()
+    orca.panels.post('logcat.status', {
+      status,
+      devices: getOnlineLogcatDevices(),
+      workspaceName: activeWorkspace.workspaceName,
+      variantName
+    })
+  }
+
+  const logcat = new LogcatManager(
+    (batch) => {
+      if (logcatViewers.size === 0) return
+      orca.panels.post('logcat.batch', batch)
+    },
+    (status) => {
+      if (logcatViewers.size === 0) return
+      broadcastLogcatStatus(status)
+    }
+  )
+
+  const viewerSweepTimer = setInterval(() => {
+    const now = Date.now()
+    for (const [id, lastSeen] of logcatViewers) {
+      if (now - lastSeen > LOGCAT_VIEWER_TTL_MS) {
+        logcatViewers.delete(id)
+      }
+    }
+    if (logcatViewers.size === 0 && logcat.isActive()) {
+      void logcat.stop()
+    }
+  }, 10_000)
+
+  activeLogcatCleanup = async () => {
+    clearInterval(viewerSweepTimer)
+    cancelLogcatGraceStop()
+    logcatViewers.clear()
+    await logcat.stop()
+  }
+
+  function buildLogcatSnapshot(): LogcatSnapshotPayload {
+    const { variantName } = getActiveVariantMeta()
+    return {
+      status: logcat.getStatus(),
+      entries: logcat.getEntries(),
+      devices: getOnlineLogcatDevices(),
+      workspaceName: activeWorkspace.workspaceName,
+      variantName
+    }
+  }
+
+  async function syncLogcatIfActive(preferredSerial?: string): Promise<void> {
+    if (logcatViewers.size === 0) return
+    const { appId } = getActiveVariantMeta()
+    const online = devices.filter((d) => d.online && d.serial)
+    const target =
+      (preferredSerial ? online.find((d) => d.serial === preferredSerial) : undefined) ??
+      online.find((d) => d.id === selectedDeviceId || d.serial === selectedDeviceId) ??
+      online[0] ??
+      null
+    await logcat.start(resolvedSdk, target, appId)
+  }
+
+  async function openLogcatPane(): Promise<{ ok: boolean; message: string }> {
+    if (!initialized) {
+      await syncWorkspaceAndDevices({ refreshProject: true, refreshDevices: true })
+    }
+    if (!activeWorkspace.workspaceId || !activeWorkspace.workspacePath) {
+      return { ok: false, message: 'No active workspace focused in Orca.' }
+    }
+    const markerFull = path.join(activeWorkspace.workspacePath, ...LOGCAT_FILE_REL.split('/'))
+    try {
+      fs.mkdirSync(path.dirname(markerFull), { recursive: true })
+      if (!fs.existsSync(markerFull)) {
+        fs.writeFileSync(markerFull, '', 'utf8')
+      }
+      await orca.host.call('editor.open', {
+        workspaceId: activeWorkspace.workspaceId,
+        path: LOGCAT_FILE_REL
+      })
+      return { ok: true, message: 'Opened Android Logcat.' }
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err)
+      }
+    }
+  }
 
   function buildPayload(): RunnerStatePayload {
     return {
@@ -256,6 +398,10 @@ export default function activate(orca: OrcaWorkerApi): void {
           selectedDeviceId = snap.activeDeviceSerial
         }
         broadcastState()
+        if (logcatViewers.size > 0) {
+          await syncLogcatIfActive(snap.activeDeviceSerial ?? undefined)
+          await logcat.refreshAppPids()
+        }
         if (snap.phase === 'running') {
           void orca.host.call('notifications.show', {
             title: 'Android Runner',
@@ -399,6 +545,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     await saveSelectionForActive()
     const payload = buildPayload()
     orca.panels.post('runner.state', payload)
+    if (logcatViewers.size > 0) {
+      void syncLogcatIfActive()
+    }
     return payload
   })
 
@@ -452,6 +601,45 @@ export default function activate(orca: OrcaWorkerApi): void {
     return buildPayload()
   })
 
+  orca.panels.handle('runner.openLogcat', async () => openLogcatPane())
+
+  orca.panels.handle('logcat.attach', async (input, ctx) => {
+    cancelLogcatGraceStop()
+    logcatViewers.set(ctx.panel.id, Date.now())
+    if (!initialized || input?.refreshDevices) {
+      await syncWorkspaceAndDevices({
+        refreshProject: !initialized,
+        refreshDevices: true
+      })
+    }
+    await syncLogcatIfActive(input?.deviceSerial)
+    return buildLogcatSnapshot()
+  })
+
+  orca.panels.handle('logcat.heartbeat', async (_input, ctx) => {
+    cancelLogcatGraceStop()
+    logcatViewers.set(ctx.panel.id, Date.now())
+    return { ok: true }
+  })
+
+  orca.panels.handle('logcat.detach', async (_input, ctx) => {
+    logcatViewers.delete(ctx.panel.id)
+    if (logcatViewers.size === 0) {
+      scheduleLogcatGraceStop()
+    }
+    return { ok: true }
+  })
+
+  orca.panels.handle('logcat.setPaused', async (input, ctx) => {
+    logcatViewers.set(ctx.panel.id, Date.now())
+    return logcat.setPaused(Boolean(input?.paused))
+  })
+
+  orca.panels.handle('logcat.clear', async (input, ctx) => {
+    logcatViewers.set(ctx.panel.id, Date.now())
+    return logcat.clear(Boolean(input?.clearDeviceBuffer))
+  })
+
   // Commands & keyboard shortcuts
   orca.commands.register('android-runner.run', async () => {
     try {
@@ -490,9 +678,22 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  orca.commands.register('android-runner.logcat', async () => {
+    const res = await openLogcatPane()
+    if (!res.ok) {
+      void orca.host.call('notifications.show', {
+        title: 'Android Logcat',
+        body: res.message
+      })
+    }
+  })
+
   // React to workspace switches
   orca.events.on('workspace.changed', async () => {
     const payload = await syncWorkspaceAndDevices({ refreshProject: true, refreshDevices: false })
     orca.panels.post('runner.state', payload)
+    if (logcatViewers.size > 0) {
+      void syncLogcatIfActive()
+    }
   })
 }
