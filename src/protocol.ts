@@ -35,12 +35,8 @@ declare module 'orca' {
     'runner.run': {
       output: RunnerStatePayload
     }
-    /** Stop active build/install or force-stop running app on target device. */
+    /** Stop active build/install/clean or force-stop running app on target device. */
     'runner.stop': {
-      output: RunnerStatePayload
-    }
-    /** Force-stop and relaunch app without rebuilding. */
-    'runner.restart': {
       output: RunnerStatePayload
     }
     /** Assemble current module & variant (`gradlew assemble<Variant>`) without installing. */

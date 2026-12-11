@@ -1,14 +1,75 @@
-# Android Runner
+# Android Runner for Orca
 
-A right-sidebar panel (`src/panel.tsx`) and the plugin's own worker (`src/worker.ts`). The panel asks with `plugin.request`, the worker answers with `orca.panels.handle`, keeps the total in `orca.storage` and tells every open panel with `orca.panels.post`; `src/protocol.ts` types both sides. Orca transpiles both files when they load, so there is no build step: save and the panel or worker reloads (a worker reload drops its in-memory state, so keep what must last in storage). `orca plugin test .` runs `src/panel.test.tsx` and `src/worker.test.ts` in Node with `orca/testing`, and `orca plugin check .` renders the panel with the worker in each `src/panel.check.ts` scenario; `npx tsc -p .` type-checks against the typings `orca plugin types .` writes to `.orca/types/`. With the folder loaded, `orca plugin dev request . counter.add --data '{"by":1}'` calls the worker as the panel does.
+An Android Studio-style right-sidebar plugin for [Orca](https://www.onorca.dev) — switch Build Variants, pick physical devices or AVDs, **Build & Run** with target-ABI optimization and Delta Install, **Assemble Project**, **Clean Project**, and attach devices straight into Orca's built-in **Mobile Emulator** pane.
 
-## Develop
+## Features
+
+- **Android Studio-Style 4-Step Run Pipeline**
+  1. **Auto-boot AVD** (or attach online USB / Wi-Fi devices) inside Orca's Mobile Emulator pane.
+  2. **Fast Targeted Gradle Build** — runs `assemble<Variant>` and injects `-Pandroid.injected.build.api` & `-Pandroid.injected.build.abi` for the target device.
+  3. **Delta Install** — uses Google's Android CLI (`android install --use-delta-install`) when available, with automatic fallback to `adb install -r -t`.
+  4. **Exact Activity Launch** — resolves the final APK & `applicationId` from AGP's `output-metadata.json` and launches your main Activity.
+- **Dynamic Project & Variant Detection** — statically parses `settings.gradle(.kts)`, `build.gradle(.kts)` (`flavorDimensions`, `productFlavors`, `buildTypes`, `applicationId` / `applicationIdSuffix`), and `AndroidManifest.xml` in milliseconds.
+- **Per-Workspace Memory** — automatically follows `workspace.changed` across multiple Android repos/worktrees and remembers the last selected module, variant, and device for each workspace.
+- **Assemble Project & Clean Project** — compile APKs without a device (`gradlew :<module>:assemble<Variant>`) or wipe build outputs (`gradlew clean`) right from the top card, with live log streaming and instant cancellation via **Stop**.
+- **Worktree `local.properties` Helper** — detects missing `local.properties` in fresh Git worktrees and writes `sdk.dir` in one click.
+- **Orca Mobile Emulator Integration** — attach connected physical devices or boot offline AVDs directly inside Orca's native Mobile Emulator pane.
+
+## Installation
+
+### From Orca Plugins Marketplace
+
+Search for **Android Runner** in Orca **Settings → Plugins**, or install via CLI:
 
 ```sh
-orca plugin validate .
-orca plugin dev watch .    # loads this folder into Orca and prints its logs and reloads; Ctrl-C unloads it
+orca plugin install EchoDongYu/orca-android-runner
 ```
 
-Orca names the publisher after where the plugin is installed from: the GitHub or GitLab owner of
-its repository, or `local` for a folder. See
-https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md.
+> Because this plugin runs local Gradle, ADB, and emulator commands (`trusted-worker`), Orca will ask you to review and approve its permissions before enabling it.
+
+## Commands
+
+Available from Orca's Command Palette:
+
+- `Android Runner: Build & Run`
+- `Android Runner: Stop`
+- `Android Runner: Assemble Project`
+- `Android Runner: Clean Project`
+
+## Settings
+
+Configure under **Settings → Plugins → Android Runner**:
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| **Android SDK Path** | Auto-detect | Optional override for the Android SDK root (otherwise auto-detected from `local.properties`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or standard OS paths). |
+| **Prefer Delta Install (Android CLI)** | `true` | Uses `android install --use-delta-install` when Google's `android` CLI is installed, falling back to `adb install -r -t`. |
+| **Inject Target Device ABI & API** | `true` | Passes `-Pandroid.injected.build.api` and `-Pandroid.injected.build.abi` to Gradle for faster incremental builds. |
+| **Auto-attach to Orca Mobile Emulator** | `true` | Automatically attaches the target device or boots the selected AVD inside Orca's Mobile Emulator pane on Run. |
+
+## Permissions (`capabilities`)
+
+- `workspace:read` — read the active workspace path/branch and refresh when switching workspaces.
+- `storage:own` — persist per-workspace module, variant, and device selections.
+- `settings:own` — read plugin settings configured in Orca Settings.
+- `notifications:show` — notify when a run, assemble, or clean succeeds or fails.
+
+## Requirements
+
+- Orca `>= 1.4.259`
+- Android SDK (`platform-tools` / `adb`, and optionally `emulator`)
+- Project with Gradle Wrapper (`gradlew` / `gradlew.bat`)
+- Optional: Google [Android CLI](https://developer.android.com/tools/android-cli) (`android`) for Delta Install
+
+## Development
+
+```sh
+orca plugin validate . --json
+orca plugin test . --json
+orca plugin check . --json
+orca plugin dev watch .
+```
+
+## License
+
+[MIT](./LICENSE) © EchoDongYu

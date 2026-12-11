@@ -309,41 +309,6 @@ export class AndroidRunnerEngine {
     return this.getSnapshot()
   }
 
-  async restart(
-    sdk: ResolvedSdk,
-    serial: string,
-    appId: string,
-    launcherActivity: string | null
-  ): Promise<RunStatusSnapshot> {
-    const startedAt = Date.now()
-    this.setPhase('launching', `Restarting ${appId}...`, {
-      startedAt,
-      finishedAt: null,
-      durationMs: null,
-      activeDeviceSerial: serial,
-      activeAppId: appId,
-      errorSummary: null
-    })
-    try {
-      await launchApp(sdk, serial, appId, launcherActivity, (line) => this.appendLog(line))
-      const finishedAt = Date.now()
-      this.setPhase('running', `Restarted ${appId}`, {
-        finishedAt,
-        durationMs: finishedAt - startedAt
-      })
-    } catch (err) {
-      const finishedAt = Date.now()
-      const msg = err instanceof Error ? err.message : String(err)
-      this.appendLog(`[Error] ${msg}`)
-      this.setPhase('failed', msg, {
-        finishedAt,
-        durationMs: finishedAt - startedAt,
-        errorSummary: msg
-      })
-    }
-    return this.getSnapshot()
-  }
-
   async assemble(opts: AssembleOptions): Promise<RunStatusSnapshot> {
     if (this.isBusy()) {
       await this.stop(opts.sdk)

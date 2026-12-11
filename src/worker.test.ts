@@ -29,7 +29,7 @@ android {
   productFlavors {
     create("alpha") {
       dimension = "channel"
-      applicationId = "org.tm.test.alpha"
+      applicationId = "com.example.demo.alpha"
     }
     create("google") {
       dimension = "channel"
@@ -77,12 +77,12 @@ test('parses flavors, variants, applicationId, and launcher activity', () => {
       app.variants.map((v) => v.name),
       ['alphaDebug', 'googleDebug', 'alphaRelease', 'googleRelease']
     )
-    assert.equal(app.variants[0].applicationId, 'org.tm.test.alpha')
+    assert.equal(app.variants[0].applicationId, 'com.example.demo.alpha')
     assert.equal(app.variants[0].assembleTask, ':app:assembleAlphaDebug')
     assert.equal(app.variants[1].applicationId, 'com.example.prod')
 
-    writeLocalPropertiesSdkDir(dir, 'E:\\Android\\Sdk')
-    assert.equal(readLocalPropertiesSdkDir(dir), 'E:\\Android\\Sdk')
+    writeLocalPropertiesSdkDir(dir, 'C:\\Android\\Sdk')
+    assert.equal(readLocalPropertiesSdkDir(dir), 'C:\\Android\\Sdk')
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -191,9 +191,15 @@ test('worker cleans project via Gradle wrapper and reports completion', async ()
     assert.equal(assembled.run.message, 'Assembled alphaDebug')
     assert.ok(assembled.run.logs.some((l) => l.includes('[Assemble] :app:assembleAlphaDebug --console=plain')))
     assert.ok(assembled.run.logs.some((l) => l.includes('BUILD SUCCESSFUL')))
+
+    // Verify command palette registrations work without throwing
+    await worker.command('android-runner.clean')
+    await worker.command('android-runner.stop')
+    await worker.command('android-runner.assemble')
+    await worker.command('android-runner.stop')
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })

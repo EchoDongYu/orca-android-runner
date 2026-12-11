@@ -273,24 +273,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     return buildPayload()
   }
 
-  async function triggerRestart(): Promise<RunnerStatePayload> {
-    if (!initialized) {
-      await syncWorkspaceAndDevices({ refreshProject: true, refreshDevices: true })
-    }
-    if (!projectInfo || !projectInfo.isAndroidProject) {
-      throw new Error('Current workspace is not an Android project.')
-    }
-    const mod = projectInfo.modules.find((m) => m.gradlePath === selectedModule) ?? projectInfo.modules[0]
-    const variant = mod?.variants.find((v) => v.name === selectedVariant) ?? mod?.variants[0]
-    const dev = devices.find((d) => d.id === selectedDeviceId && d.online)
-    if (!mod || !variant) throw new Error('No build variant selected.')
-    if (!dev?.serial) throw new Error('Select an online device to restart the app.')
-
-    const appId = engine.getSnapshot().activeAppId || variant.applicationId
-    await engine.restart(resolvedSdk, dev.serial, appId, mod.launcherActivity)
-    return buildPayload()
-  }
-
   async function triggerAssemble(): Promise<RunnerStatePayload> {
     if (!initialized) {
       await syncWorkspaceAndDevices({ refreshProject: true, refreshDevices: false })
@@ -416,7 +398,6 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('runner.run', async () => triggerRun())
   orca.panels.handle('runner.stop', async () => triggerStop())
-  orca.panels.handle('runner.restart', async () => triggerRestart())
   orca.panels.handle('runner.assemble', async () => triggerAssemble())
   orca.panels.handle('runner.clean', async () => triggerClean())
 
@@ -481,9 +462,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     await triggerStop()
   })
 
-  orca.commands.register('android-runner.restart', async () => {
+  orca.commands.register('android-runner.assemble', async () => {
     try {
-      await triggerRestart()
+      await triggerAssemble()
+    } catch (err) {
+      void orca.host.call('notifications.show', {
+        title: 'Android Runner',
+        body: err instanceof Error ? err.message : String(err)
+      })
+    }
+  })
+
+  orca.commands.register('android-runner.clean', async () => {
+    try {
+      await triggerClean()
     } catch (err) {
       void orca.host.call('notifications.show', {
         title: 'Android Runner',

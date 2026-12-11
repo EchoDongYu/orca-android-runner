@@ -4,32 +4,32 @@ import type { RunnerStatePayload } from './protocol'
 
 const mockState: RunnerStatePayload = {
   workspaceId: 'ws-1',
-  workspaceName: 'WWTH36_App',
-  workspacePath: 'E:/Workspace/AndroidStudioProjects/WWTH36_App',
+  workspaceName: 'DemoAndroidApp',
+  workspacePath: '/workspace/DemoAndroidApp',
   branch: 'main',
   isAndroidProject: true,
   hasGradleWrapper: true,
   hasLocalProperties: true,
   sdk: {
-    sdkDir: 'E:\\Android\\Sdk',
-    adbPath: 'E:\\Android\\Sdk\\platform-tools\\adb.exe',
-    emulatorPath: 'E:\\Android\\Sdk\\emulator\\emulator.exe',
-    androidCliPath: 'C:\\Users\\zhouj\\AppData\\AndroidCLI\\android.exe',
+    sdkDir: '/sdk/android',
+    adbPath: '/sdk/android/platform-tools/adb',
+    emulatorPath: '/sdk/android/emulator/emulator',
+    androidCliPath: '/usr/local/bin/android',
     source: 'local.properties'
   },
   modules: [
     {
       gradlePath: ':app',
       dirName: 'app',
-      namespace: 'com.murphy.jellyfish',
-      defaultApplicationId: 'com.murphy.jellyfish',
-      launcherActivity: 'com.murphy.jellyfish.MainActivity',
+      namespace: 'com.example.demo',
+      defaultApplicationId: 'com.example.demo',
+      launcherActivity: 'com.example.demo.MainActivity',
       variants: [
         {
           name: 'alphaDebug',
           assembleTask: ':app:assembleAlphaDebug',
           apkSubdir: 'alpha/debug',
-          applicationId: 'org.tm.test.beta',
+          applicationId: 'com.example.demo.alpha',
           buildType: 'debug',
           flavors: ['alpha']
         },
@@ -37,7 +37,7 @@ const mockState: RunnerStatePayload = {
           name: 'googleDebug',
           assembleTask: ':app:assembleGoogleDebug',
           apkSubdir: 'google/debug',
-          applicationId: 'com.thunman.capital',
+          applicationId: 'com.example.demo.prod',
           buildType: 'debug',
           flavors: ['google']
         }
@@ -48,12 +48,12 @@ const mockState: RunnerStatePayload = {
     {
       id: 'emulator-5554',
       serial: 'emulator-5554',
-      name: 'Pixel_10 (emulator-5554)',
-      detail: 'Android 16 · API 36 · x86_64',
+      name: 'Pixel_9 (emulator-5554)',
+      detail: 'Android 15 · API 35 · x86_64',
       online: true,
       isEmulator: true,
-      avdName: 'Pixel_10',
-      apiLevel: 36,
+      avdName: 'Pixel_9',
+      apiLevel: 35,
       abi: 'x86_64'
     }
   ],
@@ -133,7 +133,7 @@ test('renders Android Runner solid AS buttons and card footer assemble/clean act
   })
 
   const view = await mount(panel, { host })
-  assert.equal(view.find({ text: 'WWTH36_App' })?.text, 'WWTH36_App')
+  assert.equal(view.find({ text: 'DemoAndroidApp' })?.text, 'DemoAndroidApp')
   const assembleBtn = view.find({ text: 'Assemble Project' })
   const cleanBtn = view.find({ text: 'Clean Project' })
   assert.equal(assembleBtn?.props.icon, 'hammer')
@@ -149,7 +149,7 @@ test('renders Android Runner solid AS buttons and card footer assemble/clean act
     run: {
       ...mockState.run,
       phase: 'running',
-      message: 'Running alphaDebug on Pixel_10 (emulator-5554)',
+      message: 'Running alphaDebug on Pixel_9 (emulator-5554)',
       durationMs: 3200,
       installMethod: 'delta'
     }

@@ -3,7 +3,19 @@
   "id": "android-runner",
   "name": "Android Runner",
   "version": "0.1.0",
-  "description": "Android Studio-style Build, Variant switcher, Device/AVD picker, and fast Delta Run inside Orca's right sidebar.",
+  "description": "Android Studio-style Build, Assemble, Clean, Variant switcher, Device/AVD picker, and fast Delta Run inside Orca's right sidebar.",
+  "author": {
+    "name": "EchoDongYu",
+    "url": "https://github.com/EchoDongYu"
+  },
+  "repository": "https://github.com/EchoDongYu/orca-android-runner",
+  "homepage": "https://github.com/EchoDongYu/orca-android-runner#readme",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.jpg",
+    "alt": "Android Runner sidebar panel showcasing Build Variant switcher, device selector, and Android Studio-style Run, Stop, Assemble, and Clean controls in Orca"
+  },
   "engines": {
     "orca": ">=1.4.259"
   },
@@ -30,8 +42,12 @@
         "title": "Android Runner: Stop"
       },
       {
-        "id": "android-runner.restart",
-        "title": "Android Runner: Restart App"
+        "id": "android-runner.assemble",
+        "title": "Android Runner: Assemble Project"
+      },
+      {
+        "id": "android-runner.clean",
+        "title": "Android Runner: Clean Project"
       }
     ],
     "events": [
@@ -46,7 +62,7 @@
         "description": "Optional override for the Android SDK root (auto-detected from local.properties, ANDROID_HOME, or default paths when empty).",
         "type": "string",
         "default": "",
-        "placeholder": "E:\\Android\\Sdk"
+        "placeholder": "Auto-detected when empty"
       },
       {
         "key": "preferDeltaInstall",
