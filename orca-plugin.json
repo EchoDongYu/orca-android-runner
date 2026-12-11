@@ -36,6 +36,7 @@
       {
         "id": "android-logcat",
         "title": "Android Logcat",
+        "icon": "assets/logcat-icon.png",
         "extensions": [
           ".logcat"
         ],
@@ -48,6 +49,7 @@
       {
         "id": "android-logcat",
         "title": "Android Logcat",
+        "icon": "assets/logcat-icon.png",
         "extension": ".logcat"
       }
     ],
