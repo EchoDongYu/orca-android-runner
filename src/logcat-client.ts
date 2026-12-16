@@ -149,6 +149,8 @@ let crashBlocks: CrashBlock[] = []
 let activeCrashIdx = -1
 let userPinnedCrashStartId: number | null = null
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+let attachSeq = 0
+let attachInFlight = false
 
 function applyViewOptions(): void {
   optTime.checked = viewOptions.showTime
@@ -436,16 +438,31 @@ function updateChrome(): void {
     emptyState.classList.add('hidden')
   } else {
     emptyState.classList.remove('hidden')
-    const canReconnect = !staticFileMode && (status.state === 'disconnected' || status.state === 'error')
+    const canReconnect =
+      !staticFileMode &&
+      (status.state === 'disconnected' || status.state === 'error' || status.state === 'idle')
     btnReconnect.classList.toggle('hidden', !canReconnect)
 
     if (staticFileMode) {
       emptyTitle.textContent = 'No matching log lines'
       emptyDesc.textContent = 'Adjust the level or search filter to see lines from this file.'
-    } else if (status.state === 'disconnected' || status.state === 'error') {
-      emptyTitle.textContent = 'No online Android device'
+    } else if (status.state === 'error') {
+      emptyTitle.textContent = 'Logcat connection error'
       emptyDesc.textContent =
-        status.error || 'Connect a device via USB/Wi-Fi or start an emulator in Android Runner, then click Reconnect.'
+        status.error || 'Failed to attach to adb logcat. Check Android SDK / ADB and click Reconnect.'
+    } else if (status.state === 'disconnected') {
+      if (devices.length === 0 && !status.deviceSerial) {
+        emptyTitle.textContent = 'No online Android device'
+        emptyDesc.textContent =
+          status.error || 'Connect a device via USB/Wi-Fi or start an emulator in Android Runner, then click Reconnect.'
+      } else {
+        emptyTitle.textContent = 'Logcat stream disconnected'
+        emptyDesc.textContent =
+          status.error || 'The adb logcat stream stopped unexpectedly. Click Reconnect to resume.'
+      }
+    } else if (status.state === 'idle') {
+      emptyTitle.textContent = 'Logcat stream idle'
+      emptyDesc.textContent = 'Click Reconnect to resume live logcat streaming.'
     } else if (scope === 'mine' && status.appId && status.knownAppPids.length === 0) {
       emptyTitle.textContent = `Waiting for ${status.appId}`
       emptyDesc.textContent = 'Launch the app from Android Runner (or switch scope to All to inspect full device logs).'
@@ -607,12 +624,19 @@ function loadStaticLogFile(text: string): void {
 
 async function attachLive(opts: { deviceSerial?: string; refreshDevices?: boolean } = {}): Promise<void> {
   staticFileMode = false
+  const seq = ++attachSeq
+  attachInFlight = true
   try {
-    const requestedSerial = opts.deviceSerial ?? preferredDeviceSerial ?? undefined
-    const snap = await orca.plugin.request('logcat.attach', {
-      deviceSerial: requestedSerial,
-      refreshDevices: opts.refreshDevices
-    })
+    const reqInput: { deviceSerial?: string; refreshDevices?: boolean } = {}
+    const requestedSerial = opts.deviceSerial ?? preferredDeviceSerial
+    if (requestedSerial) {
+      reqInput.deviceSerial = requestedSerial
+    }
+    if (typeof opts.refreshDevices === 'boolean') {
+      reqInput.refreshDevices = opts.refreshDevices
+    }
+    const snap = await orca.plugin.request('logcat.attach', reqInput)
+    if (seq !== attachSeq) return
     status = snap.status
     devices = snap.devices
     entries = snap.entries
@@ -621,20 +645,40 @@ async function attachLive(opts: { deviceSerial?: string; refreshDevices?: boolea
     }
     renderAll()
   } catch (err) {
+    if (seq !== attachSeq) return
     status = {
       ...status,
       state: 'error',
       error: err instanceof Error ? err.message : String(err)
     }
     renderAll()
+  } finally {
+    if (seq === attachSeq) {
+      attachInFlight = false
+    }
   }
+}
+
+function sendHeartbeat(): void {
+  if (staticFileMode) return
+  const hbInput: { deviceSerial?: string } = {}
+  if (preferredDeviceSerial) {
+    hbInput.deviceSerial = preferredDeviceSerial
+  }
+  void orca.plugin
+    .request('logcat.heartbeat', hbInput)
+    .then((res) => {
+      if (res?.needsAttach && !staticFileMode && !attachInFlight) {
+        void attachLive({ refreshDevices: true })
+      }
+    })
+    .catch(() => {})
 }
 
 function startHeartbeat(): void {
   if (heartbeatTimer) clearInterval(heartbeatTimer)
   heartbeatTimer = setInterval(() => {
-    if (staticFileMode) return
-    void orca.plugin.request('logcat.heartbeat').catch(() => {})
+    sendHeartbeat()
   }, 8000)
 }
 
@@ -849,13 +893,25 @@ orca.plugin.on('logcat.status', (payload) => {
   const prevSerial = status.deviceSerial
   status = payload.status
   devices = payload.devices
-  if (status.deviceSerial !== prevSerial) {
+  if (status.deviceSerial) {
+    preferredDeviceSerial = status.deviceSerial
+  }
+  if (prevSerial && status.deviceSerial && status.deviceSerial !== prevSerial) {
     entries = []
     renderAll()
   } else if (scope === 'mine' && (status.appId !== prevApp || status.knownAppPids.length !== prevKnownLen)) {
     renderAll()
   } else {
     updateChrome()
+  }
+})
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || staticFileMode || attachInFlight) return
+  if (status.state === 'idle' || status.state === 'disconnected' || status.state === 'error') {
+    void attachLive({ refreshDevices: true })
+  } else {
+    sendHeartbeat()
   }
 })
 

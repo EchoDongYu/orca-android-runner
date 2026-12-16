@@ -85,7 +85,8 @@ declare module 'orca' {
     }
     /** Keep the active Logcat stream alive while the tab stays open. */
     'logcat.heartbeat': {
-      output: { ok: boolean }
+      input?: { deviceSerial?: string }
+      output: { ok: boolean; needsAttach: boolean; status: LogcatStatus }
     }
     /** Detach a Logcat viewer; stops adb logcat when no viewers remain. */
     'logcat.detach': {

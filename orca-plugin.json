@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "android-runner",
   "name": "Android Runner",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Android Studio-style Build, Assemble, Clean, Variant switcher, Device/AVD picker, fast Delta Run, and wide-pane Logcat inside Orca.",
   "author": {
     "name": "EchoDongYu",

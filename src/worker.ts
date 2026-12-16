@@ -10,8 +10,10 @@ import {
   attachOrcaEmulator,
   launchDeviceMirror,
   listAndroidDevices,
+  listOnlineAdbDevices,
   resolveSdk,
   type AndroidDevice,
+  type OnlineAdbDevicesResult,
   type ResolvedSdk
 } from './android-sdk'
 import { LogcatManager, type LogcatStatus } from './logcat'
@@ -26,7 +28,7 @@ interface SavedWorkspaceSelection {
 
 const STORAGE_SELECTIONS_KEY = 'workspaceSelections'
 const LOGCAT_FILE_REL = '.gradle/android.logcat'
-const LOGCAT_VIEWER_TTL_MS = 20_000
+const LOGCAT_VIEWER_TTL_MS = 120_000
 const LOGCAT_DETACH_GRACE_MS = 15_000
 
 let activeLogcatCleanup: (() => Promise<void>) | null = null
@@ -58,11 +60,63 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   let projectInfo: AndroidProjectInfo | null = null
   let resolvedSdk: ResolvedSdk = resolveSdk(null)
+  let lastValidSdk: ResolvedSdk | null = resolvedSdk.adbPath ? resolvedSdk : null
   let devices: AndroidDevice[] = []
   let selectedModule: string | null = null
   let selectedVariant: string | null = null
   let selectedDeviceId: string | null = null
   let initialized = false
+  let heartbeatRefreshInFlight = false
+
+  function resolveEffectiveSdk(workspacePath: string | null, settingSdkPath: string): ResolvedSdk {
+    const next = resolveSdk(workspacePath, settingSdkPath)
+    if (next.adbPath) {
+      lastValidSdk = next
+      return next
+    }
+    if (!settingSdkPath.trim() && lastValidSdk?.adbPath) {
+      return lastValidSdk
+    }
+    return next
+  }
+
+  function mergeOnlineDevices(nextOnline: AndroidDevice[]): boolean {
+    const prevOnlineKey = devices
+      .filter((d) => d.online)
+      .map((d) => `${d.serial ?? ''}:${d.name}`)
+      .sort()
+      .join('|')
+    const runningAvds = new Set<string>()
+    for (const d of nextOnline) {
+      if (d.avdName) runningAvds.add(d.avdName)
+    }
+    const offlineAvds = devices.filter((d) => !d.online && (!d.avdName || !runningAvds.has(d.avdName)))
+    devices = [...nextOnline, ...offlineAvds]
+
+    if (devices.length === 0) {
+      selectedDeviceId = null
+    } else if (!selectedDeviceId || !devices.some((d) => d.id === selectedDeviceId)) {
+      const preferred = devices.find((d) => d.online) ?? devices[0]
+      selectedDeviceId = preferred.id
+    }
+
+    const nextOnlineKey = nextOnline
+      .map((d) => `${d.serial ?? ''}:${d.name}`)
+      .sort()
+      .join('|')
+    return prevOnlineKey !== nextOnlineKey
+  }
+
+  async function refreshOnlineDevicesOnly(): Promise<OnlineAdbDevicesResult> {
+    const res = await listOnlineAdbDevices(resolvedSdk)
+    if (res.ok) {
+      const changed = mergeOnlineDevices(res.devices)
+      if (changed) {
+        broadcastState()
+      }
+    }
+    return res
+  }
 
   const engine = new AndroidRunnerEngine(() => {
     broadcastState()
@@ -151,7 +205,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { variantName } = getActiveVariantMeta()
     return {
       status: logcat.getStatus(),
-      entries: logcat.getEntries(),
+      entries: logcat.getRecentEntries(),
       devices: getOnlineLogcatDevices(),
       workspaceName: activeWorkspace.workspaceName,
       variantName
@@ -230,11 +284,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function saveSelectionForActive(): Promise<void> {
     if (!activeWorkspace.workspacePath) return
     const all = await readAllSelections()
-    all[normalizePathKey(activeWorkspace.workspacePath)] = {
-      module: selectedModule ?? undefined,
-      variant: selectedVariant ?? undefined,
-      deviceId: selectedDeviceId ?? undefined
-    }
+    const entry: SavedWorkspaceSelection = {}
+    if (selectedModule) entry.module = selectedModule
+    if (selectedVariant) entry.variant = selectedVariant
+    if (selectedDeviceId) entry.deviceId = selectedDeviceId
+    all[normalizePathKey(activeWorkspace.workspacePath)] = entry
     await orca.storage.set(STORAGE_SELECTIONS_KEY, all)
   }
 
@@ -319,6 +373,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function syncWorkspaceAndDevices(opts: {
     refreshProject?: boolean
     refreshDevices?: boolean
+    onlineDevicesOnly?: boolean
   } = {}): Promise<RunnerStatePayload> {
     const settings = await readPluginSettings()
     const nextWs = await resolveFocusedWorkspace()
@@ -331,10 +386,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         : null
     }
 
-    resolvedSdk = resolveSdk(activeWorkspace.workspacePath, settings.sdkPath)
+    resolvedSdk = resolveEffectiveSdk(activeWorkspace.workspacePath, settings.sdkPath)
 
     if (!initialized || opts.refreshDevices || devices.length === 0) {
-      devices = await listAndroidDevices(resolvedSdk)
+      if (opts.onlineDevicesOnly) {
+        await refreshOnlineDevicesOnly()
+      } else {
+        devices = await listAndroidDevices(resolvedSdk)
+      }
     }
 
     const allSaved = await readAllSelections()
@@ -362,7 +421,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
     // Refresh devices quickly so we have accurate online state / ABI before launching
     const settings = await readPluginSettings()
-    resolvedSdk = resolveSdk(activeWorkspace.workspacePath, settings.sdkPath)
+    resolvedSdk = resolveEffectiveSdk(activeWorkspace.workspacePath, settings.sdkPath)
     devices = await listAndroidDevices(resolvedSdk)
     let dev = devices.find((d) => d.id === selectedDeviceId)
     // If previously selected AVD is now booted, pick its online instance
@@ -440,7 +499,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
 
     const settings = await readPluginSettings()
-    resolvedSdk = resolveSdk(activeWorkspace.workspacePath, settings.sdkPath)
+    resolvedSdk = resolveEffectiveSdk(activeWorkspace.workspacePath, settings.sdkPath)
 
     const projectDir = activeWorkspace.workspacePath
     void engine
@@ -481,7 +540,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
 
     const settings = await readPluginSettings()
-    resolvedSdk = resolveSdk(activeWorkspace.workspacePath, settings.sdkPath)
+    resolvedSdk = resolveEffectiveSdk(activeWorkspace.workspacePath, settings.sdkPath)
 
     const projectDir = activeWorkspace.workspacePath
     const projectName = activeWorkspace.workspaceName || 'project'
@@ -515,6 +574,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       refreshProject: input?.refreshProject ?? false,
       refreshDevices: input?.refreshDevices ?? false
     })
+    if (logcatViewers.size > 0) {
+      if (!logcat.isActive() && getOnlineLogcatDevices().length > 0) {
+        void syncLogcatIfActive()
+      } else {
+        broadcastLogcatStatus(logcat.getStatus())
+      }
+    }
     return state
   })
 
@@ -587,6 +653,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (booted) selectedDeviceId = booted.id
       }
       broadcastState()
+      if (logcatViewers.size > 0) {
+        void syncLogcatIfActive(selectedDeviceId ?? undefined)
+      }
       return attached
     }
     // Only fall back to Android CLI Device Hub when Orca Mobile Emulator is disabled
@@ -606,11 +675,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('logcat.attach', async (input, ctx) => {
     cancelLogcatGraceStop()
     logcatViewers.set(ctx.panel.id, Date.now())
-    if (!initialized || input?.refreshDevices) {
+    if (!initialized) {
       await syncWorkspaceAndDevices({
-        refreshProject: !initialized,
-        refreshDevices: true
+        refreshProject: true,
+        refreshDevices: true,
+        onlineDevicesOnly: true
       })
+    } else if (input?.refreshDevices || getOnlineLogcatDevices().length === 0) {
+      const settings = await readPluginSettings()
+      resolvedSdk = resolveEffectiveSdk(activeWorkspace.workspacePath, settings.sdkPath)
+      await refreshOnlineDevicesOnly()
     }
     await syncLogcatIfActive(input?.deviceSerial)
     return buildLogcatSnapshot()
@@ -619,7 +693,30 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('logcat.heartbeat', async (_input, ctx) => {
     cancelLogcatGraceStop()
     logcatViewers.set(ctx.panel.id, Date.now())
-    return { ok: true }
+    let status = logcat.getStatus()
+    let needsAttach = !initialized || status.state === 'idle'
+
+    // While disconnected with no online devices, cheaply probe `adb devices` so USB plug-in auto-connects.
+    if (
+      !needsAttach &&
+      status.state === 'disconnected' &&
+      getOnlineLogcatDevices().length === 0 &&
+      resolvedSdk.adbPath &&
+      !heartbeatRefreshInFlight
+    ) {
+      heartbeatRefreshInFlight = true
+      try {
+        await refreshOnlineDevicesOnly()
+        if (getOnlineLogcatDevices().length > 0) {
+          needsAttach = true
+        }
+      } finally {
+        heartbeatRefreshInFlight = false
+      }
+    }
+
+    status = logcat.getStatus()
+    return { ok: true, needsAttach, status }
   })
 
   orca.panels.handle('logcat.detach', async (_input, ctx) => {

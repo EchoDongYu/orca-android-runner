@@ -78,32 +78,51 @@ export function resolveSdk(projectDir: string | null, settingSdkPath?: string): 
   }
 }
 
-export async function listAndroidDevices(sdk: ResolvedSdk): Promise<AndroidDevice[]> {
-  const devices: AndroidDevice[] = []
-  const runningAvds = new Set<string>()
+export interface OnlineAdbDevicesResult {
+  ok: boolean
+  devices: AndroidDevice[]
+  error?: string
+}
 
-  if (sdk.adbPath) {
-    const { stdout } = await execFileText(sdk.adbPath, ['devices', '-l'], { timeoutMs: 8000 })
-    const lines = stdout.split(/\r?\n/).slice(1)
-    for (const raw of lines) {
-      const line = raw.trim()
-      if (!line) continue
-      const parts = line.split(/\s+/)
-      if (parts.length < 2) continue
-      const serial = parts[0]
-      const state = parts[1]
-      if (state !== 'device') continue
+export async function listOnlineAdbDevices(sdk: ResolvedSdk): Promise<OnlineAdbDevicesResult> {
+  if (!sdk.adbPath) {
+    return { ok: false, devices: [], error: 'ADB not found in Android SDK.' }
+  }
 
-      const isEmulator = serial.startsWith('emulator-')
-      const modelMatch = line.match(/model:([^\s]+)/)
-      const rawModel = modelMatch ? modelMatch[1].replace(/_/g, ' ') : serial
+  const { stdout, stderr, exitCode } = await execFileText(sdk.adbPath, ['devices', '-l'], { timeoutMs: 8000 })
+  if (exitCode !== 0) {
+    return {
+      ok: false,
+      devices: [],
+      error: stderr.trim() || `adb devices exited with code ${exitCode}`
+    }
+  }
 
+  const onlineRows: Array<{ serial: string; rawModel: string; isEmulator: boolean }> = []
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('*') || line.startsWith('List of devices')) continue
+    const parts = line.split(/\s+/)
+    if (parts.length < 2) continue
+    const serial = parts[0]
+    const state = parts[1]
+    if (state !== 'device') continue
+
+    const isEmulator = serial.startsWith('emulator-')
+    const modelMatch = line.match(/model:([^\s]+)/)
+    const rawModel = modelMatch ? modelMatch[1].replace(/_/g, ' ') : serial
+    onlineRows.push({ serial, rawModel, isEmulator })
+  }
+
+  const adbPath = sdk.adbPath
+  const devices = await Promise.all(
+    onlineRows.map(async ({ serial, rawModel, isEmulator }): Promise<AndroidDevice> => {
       const [releaseRes, sdkRes, abiRes, avdRes] = await Promise.all([
-        execFileText(sdk.adbPath, ['-s', serial, 'shell', 'getprop', 'ro.build.version.release'], { timeoutMs: 4000 }),
-        execFileText(sdk.adbPath, ['-s', serial, 'shell', 'getprop', 'ro.build.version.sdk'], { timeoutMs: 4000 }),
-        execFileText(sdk.adbPath, ['-s', serial, 'shell', 'getprop', 'ro.product.cpu.abi'], { timeoutMs: 4000 }),
+        execFileText(adbPath, ['-s', serial, 'shell', 'getprop', 'ro.build.version.release'], { timeoutMs: 2500 }),
+        execFileText(adbPath, ['-s', serial, 'shell', 'getprop', 'ro.build.version.sdk'], { timeoutMs: 2500 }),
+        execFileText(adbPath, ['-s', serial, 'shell', 'getprop', 'ro.product.cpu.abi'], { timeoutMs: 2500 }),
         isEmulator
-          ? execFileText(sdk.adbPath, ['-s', serial, 'emu', 'avd', 'name'], { timeoutMs: 3000 })
+          ? execFileText(adbPath, ['-s', serial, 'emu', 'avd', 'name'], { timeoutMs: 2500 })
           : Promise.resolve({ stdout: '', stderr: '', exitCode: 1 })
       ])
 
@@ -118,15 +137,13 @@ export async function listAndroidDevices(sdk: ResolvedSdk): Promise<AndroidDevic
               .find((s) => s && s !== 'OK') ?? null
           : null
 
-      if (avdName) runningAvds.add(avdName)
-
       const displayName = avdName ? `${avdName} (${serial})` : rawModel
       const detailParts: string[] = []
       if (androidVer) detailParts.push(`Android ${androidVer}`)
       if (!Number.isNaN(apiLevel)) detailParts.push(`API ${apiLevel}`)
       if (abi) detailParts.push(abi)
 
-      devices.push({
+      return {
         id: serial,
         serial,
         name: displayName,
@@ -136,8 +153,26 @@ export async function listAndroidDevices(sdk: ResolvedSdk): Promise<AndroidDevic
         avdName,
         apiLevel: Number.isNaN(apiLevel) ? null : apiLevel,
         abi
-      })
-    }
+      }
+    })
+  )
+
+  return { ok: true, devices }
+}
+
+export async function listAndroidDevices(
+  sdk: ResolvedSdk,
+  options: { includeOfflineAvds?: boolean } = {}
+): Promise<AndroidDevice[]> {
+  const onlineRes = await listOnlineAdbDevices(sdk)
+  const devices: AndroidDevice[] = [...onlineRes.devices]
+  const runningAvds = new Set<string>()
+  for (const d of devices) {
+    if (d.avdName) runningAvds.add(d.avdName)
+  }
+
+  if (options.includeOfflineAvds === false) {
+    return devices
   }
 
   // List offline AVDs via `emulator -list-avds` or `android emulator list`

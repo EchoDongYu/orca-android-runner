@@ -131,6 +131,12 @@ test('worker discovers focused Android workspace and persists variant selection'
     assert.equal(fs.existsSync(path.join(dir, '.gradle', 'android.logcat')), true)
     assert.deepEqual(host.callsOf('editor.open'), [{ workspaceId: 'ws-1', path: '.gradle/android.logcat' }])
 
+    // Heartbeat on an idle/restarted worker must request re-attach so Logcat recovers after worker reap
+    const hb = await worker.request('logcat.heartbeat', {})
+    assert.equal(hb.ok, true)
+    assert.equal(hb.needsAttach, true)
+    assert.equal(hb.status.state, 'idle')
+
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {
